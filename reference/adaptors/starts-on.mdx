@@ -1,0 +1,121 @@
+---
+title: "starts_on"
+description: "Schedule a sender to begin execution on a specific scheduler's execution context."
+---
+
+`stdexec::starts_on` wraps a sender so that it begins executing on the specified scheduler. It is the primary way to schedule work onto an execution context.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto starts_on(scheduler auto sched, sender auto snd) -> sender auto;
+```
+
+## Description
+
+`starts_on(sched, snd)` produces a new sender. When started:
+
+1. It schedules execution onto `sched`
+2. Once on the scheduler's context, it connects and starts `snd`
+3. Completion propagates back to the receiver
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+// The lambda in `then` will run on the thread pool
+auto work = stdexec::starts_on(sched,
+    stdexec::just(42) | stdexec::then([](int x) {
+        std::printf("On thread pool: %d\n", x);
+        return x * 2;
+    }));
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 84
+```
+
+## Execution flow
+
+```
+starts_on(sched, snd)
+    │
+    ├─ schedules onto sched
+    │
+    ├─ [now on sched's context]
+    │   connects and starts snd
+    │
+    └─ snd completes → result forwarded to receiver
+```
+
+## Pipe syntax
+
+`starts_on` does not support the `|` pipe operator directly (it is not a sender adaptor closure). Use it as a function call:
+
+```cpp
+// Correct
+auto work = stdexec::starts_on(sched, some_sender);
+
+// With pipe for the inner pipeline
+auto work = stdexec::starts_on(sched,
+    stdexec::just(1)
+    | stdexec::then([](int x) { return x + 1; }));
+```
+
+## Completion signatures
+
+`starts_on` preserves the completion signatures of the inner sender `snd`, plus any error the scheduler itself can produce.
+
+## Difference from `continues_on` and `on`
+
+| Algorithm | Description |
+|---|---|
+| `starts_on(sched, snd)` | `snd` starts on `sched`; continuation after `snd` stays on `sched`'s context |
+| `continues_on(snd, sched)` | `snd` runs wherever it was started; continuation transfers to `sched` |
+| `on(sched, snd)` | `snd` runs on `sched`; continuation returns to the original scheduler |
+
+## Comparison with `schedule`
+
+`starts_on(sched, snd)` is equivalent to:
+
+```cpp
+stdexec::schedule(sched)
+    | stdexec::then([snd]{ return snd; }) // conceptually
+```
+
+But `starts_on` is the idiomatic form.
+
+## Example: parallel work on a thread pool
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+auto task_a = stdexec::starts_on(sched, stdexec::just(1));
+auto task_b = stdexec::starts_on(sched, stdexec::just(2));
+auto task_c = stdexec::starts_on(sched, stdexec::just(3));
+
+auto work = stdexec::when_all(task_a, task_b, task_c)
+    | stdexec::then([](int a, int b, int c) { return a + b + c; });
+
+auto [sum] = stdexec::sync_wait(std::move(work)).value();
+// sum == 6
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="continues_on" icon="arrow-right" href="/reference/adaptors/continues-on">
+    Transfer the continuation to a different scheduler.
+  </Card>
+  <Card title="on" icon="arrow-rotate-right" href="/reference/adaptors/on">
+    Execute on a scheduler and return to the original.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand execution contexts.
+  </Card>
+  <Card title="static_thread_pool" icon="layer-group" href="/reference/contexts/static-thread-pool">
+    The primary CPU thread pool.
+  </Card>
+</CardGroup>

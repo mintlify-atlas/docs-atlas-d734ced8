@@ -1,0 +1,111 @@
+---
+title: "exec::static_thread_pool"
+description: "A fixed-size work-stealing thread pool execution context."
+---
+
+`exec::static_thread_pool` is a fixed-size, work-stealing thread pool. It is the primary general-purpose CPU execution context in `stdexec`.
+
+Header: `<exec/static_thread_pool.hpp>`
+Namespace: `experimental::execution` (aliased as `exec::`)
+
+## Construction
+
+```cpp
+// Create a pool with N worker threads
+exec::static_thread_pool pool(N);
+
+// Create a pool using NUMA-aware policy
+exec::numa_policy numa{exec::no_numa_policy{}};
+exec::static_thread_pool pool(N, numa);
+```
+
+The pool starts its worker threads immediately on construction and joins them on destruction.
+
+## Getting a scheduler
+
+```cpp
+auto sched = pool.get_scheduler();
+```
+
+The returned scheduler is a lightweight, copyable handle. Multiple copies refer to the same pool.
+
+## Scheduler members
+
+| Member | Description |
+|---|---|
+| `schedule()` | Returns a sender that schedules a callback onto the pool |
+| `operator==` | Compares two schedulers for pool identity |
+
+## Usage example
+
+```cpp
+#include <exec/static_thread_pool.hpp>
+#include <stdexec/execution.hpp>
+
+int main() {
+    exec::static_thread_pool pool(std::thread::hardware_concurrency());
+    auto sched = pool.get_scheduler();
+
+    auto work = stdexec::when_all(
+        stdexec::starts_on(sched, stdexec::just(1)),
+        stdexec::starts_on(sched, stdexec::just(2)),
+        stdexec::starts_on(sched, stdexec::just(3))
+    ) | stdexec::then([](int a, int b, int c) { return a + b + c; });
+
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+    // result == 6
+}
+```
+
+## Bulk support
+
+`exec::static_thread_pool` supports `stdexec::bulk` with work-stealing distribution:
+
+```cpp
+std::vector<int> data(10000, 0);
+
+auto work = stdexec::starts_on(sched, stdexec::just(std::ref(data)))
+    | stdexec::bulk(stdexec::par, data.size(),
+        [](std::size_t i, std::vector<int>& d) { d[i] = i; });
+
+stdexec::sync_wait(std::move(work));
+```
+
+## NUMA policy
+
+For NUMA-aware systems, you can provide a NUMA policy at construction:
+
+```cpp
+exec::numa_policy numa{exec::no_numa_policy{}}; // no NUMA affinity
+exec::static_thread_pool pool(16, numa);
+```
+
+## Lifetime
+
+The pool must outlive all outstanding operations scheduled on it. The destructor blocks until all in-flight work completes.
+
+```cpp
+{
+    exec::static_thread_pool pool(4);
+    auto sched = pool.get_scheduler();
+    exec::start_detached(stdexec::starts_on(sched, some_work()));
+    // pool destructor waits for some_work() to finish
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="parallel_scheduler" icon="server" href="/reference/contexts/parallel-scheduler">
+    The system-level parallel scheduler.
+  </Card>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Schedule work onto the thread pool.
+  </Card>
+  <Card title="bulk" icon="layer-group" href="/reference/adaptors/bulk">
+    Data-parallel execution on the thread pool.
+  </Card>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Spawn and track dynamic work on the pool.
+  </Card>
+</CardGroup>

@@ -1,0 +1,156 @@
+---
+title: "Senders and Receivers"
+description: "The core abstractions of the stdexec async model: lazy descriptions of work and their consumers."
+---
+
+The Sender/Receiver abstraction is the foundation of `stdexec`. Every async operation is represented as a sender — a lazy description of work that produces values, errors, or a stopped signal.
+
+## Senders
+
+A **sender** is an object that describes an asynchronous computation. It does nothing on its own. When connected to a receiver and started, it represents an in-progress operation.
+
+Senders have three properties:
+
+1. **Lazy** — no work starts until you explicitly start the operation
+2. **Composable** — senders can be chained and combined with algorithms
+3. **Typed** — the compiler knows exactly what types a sender can produce
+
+To opt a type into the sender concept, add a `sender_concept` member:
+
+```cpp
+struct my_sender {
+    using sender_concept = stdexec::sender_t;
+    using completion_signatures = stdexec::completion_signatures<
+        stdexec::set_value_t(int),             // succeeds with an int
+        stdexec::set_error_t(std::exception_ptr) // or fails with an exception
+    >;
+
+    template <class Receiver>
+    auto connect(Receiver rcvr) const;
+};
+```
+
+### Completion signatures
+
+Every sender declares its possible outcomes via `completion_signatures`:
+
+| Signature | Meaning |
+|---|---|
+| `set_value_t(T...)` | Completes successfully with values of types `T...` |
+| `set_error_t(E)` | Completes with error of type `E` |
+| `set_stopped_t()` | Completes because the operation was stopped |
+
+A sender can declare multiple `set_value` signatures if it can produce different sets of values.
+
+### The sender concept
+
+```cpp
+template <class S>
+concept sender = /* ... */; // S must have sender_concept and valid completion_signatures
+```
+
+`stdexec` provides a library of built-in sender factories and adaptors so you rarely need to write senders by hand.
+
+## Receivers
+
+A **receiver** is an object that consumes the result of a sender. It defines three completion functions:
+
+```cpp
+struct my_receiver {
+    using receiver_concept = stdexec::receiver_t;
+
+    void set_value(int v) noexcept {
+        // handle success
+    }
+
+    void set_error(std::exception_ptr e) noexcept {
+        // handle error
+    }
+
+    void set_stopped() noexcept {
+        // handle cancellation
+    }
+};
+```
+
+<Note>
+  All three completion functions must be `noexcept`. Throwing from a completion function is undefined behaviour.
+</Note>
+
+Receivers are primarily an implementation detail. When using `stdexec` as a library consumer, you work with sender algorithms like `stdexec::then` and `stdexec::sync_wait` rather than writing receivers directly.
+
+### Receiver environment
+
+Every receiver has an associated **environment** — a key/value store that provides contextual information to child operations. You can access the environment via `stdexec::get_env(receiver)`.
+
+Common environment queries:
+
+| Query | Type | Description |
+|---|---|---|
+| `stdexec::get_scheduler` | `scheduler` | The current execution context |
+| `stdexec::get_stop_token` | `StopToken` | A token for cooperative cancellation |
+| `stdexec::get_allocator` | `Allocator` | An allocator for dynamic memory |
+
+## Connecting and starting
+
+Connecting a sender to a receiver yields an **operation state**. Starting the operation state launches the async work:
+
+```cpp
+// Connect sender to receiver -> operation state
+auto op = stdexec::connect(stdexec::just(42), my_receiver{});
+
+// Start the operation (begins async work)
+stdexec::start(op);
+
+// The operation state must remain alive until completion!
+```
+
+<Warning>
+  An operation state must remain alive until one of the completion functions (`set_value`, `set_error`, or `set_stopped`) is called. Destroying an in-progress operation state is undefined behaviour.
+</Warning>
+
+In practice, you almost never call `connect` and `start` directly. Consumer algorithms like `stdexec::sync_wait` and `exec::start_detached` handle lifetime management for you.
+
+## Pipe syntax
+
+Sender adaptors support the `|` pipe operator for ergonomic chaining:
+
+```cpp
+// These are equivalent:
+auto s1 = stdexec::then(stdexec::just(42), [](int x) { return x * 2; });
+auto s2 = stdexec::just(42) | stdexec::then([](int x) { return x * 2; });
+```
+
+The pipe operator creates a partial application of the adaptor, which is then applied to the left-hand sender.
+
+## Querying sender properties
+
+You can query properties of a sender at compile time:
+
+```cpp
+// Get the possible value types of a sender
+using value_types = stdexec::value_types_of_t<MySender,
+    stdexec::env<>,
+    std::tuple,
+    std::variant>;
+
+// Get all completion signatures
+using sigs = stdexec::completion_signatures_of_t<MySender>;
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Learn how schedulers control where work executes.
+  </Card>
+  <Card title="Operation States" icon="play" href="/concepts/operation-states">
+    Understand the in-progress representation of async work.
+  </Card>
+  <Card title="Environments" icon="sliders" href="/concepts/environments">
+    Pass context through the async call graph.
+  </Card>
+  <Card title="Composition guide" icon="puzzle-piece" href="/guides/composition">
+    Build complex pipelines with sender algorithms.
+  </Card>
+</CardGroup>

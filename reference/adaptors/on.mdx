@@ -1,0 +1,78 @@
+---
+title: "on"
+description: "Execute a sender on a different scheduler and return continuation to the original scheduler."
+---
+
+`stdexec::on` executes an inner sender on a specified scheduler, then transfers continuation back to the original scheduler from the environment.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto on(scheduler auto sched, sender auto snd) -> sender auto;
+```
+
+## Description
+
+`on(sched, snd)` is similar to `starts_on` but with a key difference: after `snd` completes, continuation transfers back to the scheduler found in the receiver's environment (typically the caller's scheduler). This is useful for dispatching work to a different context temporarily.
+
+```cpp
+exec::static_thread_pool main_pool(4);
+exec::static_thread_pool io_pool(2);
+
+auto main_sched = main_pool.get_scheduler();
+auto io_sched   = io_pool.get_scheduler();
+
+// Work starts on main_sched, temporarily moves to io_sched, then returns
+auto work = stdexec::starts_on(main_sched,
+    stdexec::just()
+    | stdexec::then([] { /* on main_sched */ })
+    | stdexec::on(io_sched, do_io_work())  // runs on io_sched
+    | stdexec::then([] { /* back on main_sched */ }));
+```
+
+## Difference from `starts_on` and `continues_on`
+
+| Algorithm | Where inner sender runs | Where downstream continues |
+|---|---|---|
+| `starts_on(sched, snd)` | `sched` | Stays on `sched` |
+| `continues_on(snd, sched)` | Original context | `sched` |
+| `on(sched, snd)` | `sched` | Returns to original scheduler (from environment) |
+
+## Completion signatures
+
+`on` preserves the completion signatures of the inner sender `snd`.
+
+## Example
+
+```cpp
+exec::static_thread_pool pool(4);
+exec::static_thread_pool io_pool(2);
+
+auto work = stdexec::starts_on(pool.get_scheduler(),
+    stdexec::just(42)
+    | stdexec::on(io_pool.get_scheduler(),
+        stdexec::just() | stdexec::then([] { return 100; }))
+    | stdexec::then([](int x) { return x + 1; })); // back on pool
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 101
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Start a sender on a specific scheduler.
+  </Card>
+  <Card title="continues_on" icon="arrow-right" href="/reference/adaptors/continues-on">
+    Transfer continuation to a different scheduler.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand execution contexts.
+  </Card>
+  <Card title="Environments" icon="sliders" href="/concepts/environments">
+    How the original scheduler is found in the environment.
+  </Card>
+</CardGroup>

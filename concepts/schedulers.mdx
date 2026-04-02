@@ -1,0 +1,168 @@
+---
+title: "Schedulers"
+description: "Schedulers are lightweight handles to execution contexts that control where async work runs."
+---
+
+A **scheduler** is a lightweight, copyable handle to an **execution context** — the entity that actually runs code. The scheduler concept separates the description of where work should run from the work itself.
+
+## The scheduler concept
+
+```cpp
+template <class S>
+concept scheduler =
+    std::copy_constructible<std::decay_t<S>> &&
+    std::equality_comparable<std::decay_t<S>> &&
+    requires(S sched) {
+        { stdexec::schedule(sched) } -> stdexec::sender;
+    };
+```
+
+A scheduler must be:
+- **Copy constructible** — you can pass it around cheaply
+- **Equality comparable** — you can check if two schedulers refer to the same context
+- **Schedulable** — calling `stdexec::schedule(sched)` returns a sender
+
+## Creating a sender from a scheduler
+
+`stdexec::schedule` converts a scheduler into a sender that, when started, immediately completes on that scheduler's execution context:
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+// schedule() returns a sender — no work starts yet
+auto begin = stdexec::schedule(sched);
+
+// Chain work onto it
+auto work = stdexec::then(begin, [] {
+    std::printf("Running on the thread pool!\n");
+});
+
+stdexec::sync_wait(std::move(work));
+```
+
+## Built-in execution contexts
+
+`stdexec` provides several execution contexts out of the box:
+
+### `exec::static_thread_pool`
+
+A fixed-size work-stealing thread pool. Header: `<exec/static_thread_pool.hpp>`
+
+```cpp
+#include <exec/static_thread_pool.hpp>
+
+// Create a pool with N threads
+exec::static_thread_pool pool(std::thread::hardware_concurrency());
+
+// Get a scheduler handle
+auto sched = pool.get_scheduler();
+```
+
+### `stdexec::parallel_scheduler`
+
+The C++26 system-level parallel scheduler. Backed by the platform's default thread pool. Accessed via `stdexec::get_parallel_scheduler()`. Header: `<stdexec/execution.hpp>`
+
+```cpp
+auto sched = stdexec::get_parallel_scheduler();
+auto work  = stdexec::starts_on(sched, stdexec::just(42));
+```
+
+### `exec::single_thread_context`
+
+A single background thread. Header: `<exec/single_thread_context.hpp>`
+
+```cpp
+#include <exec/single_thread_context.hpp>
+
+exec::single_thread_context ctx;
+auto sched = ctx.get_scheduler();
+```
+
+### `stdexec::run_loop`
+
+A manually-driven event loop. This is the scheduler used internally by `stdexec::sync_wait`. Header: `<stdexec/execution.hpp>` (included via `execution.hpp`)
+
+```cpp
+stdexec::run_loop loop;
+auto sched = loop.get_scheduler();
+
+// loop.run() processes work until loop.finish() is called
+```
+
+### `exec::inline_scheduler`
+
+Runs work synchronously on the calling thread. Useful for testing. Header: `<exec/inline_scheduler.hpp>`
+
+```cpp
+#include <exec/inline_scheduler.hpp>
+
+exec::inline_scheduler sched;
+stdexec::sync_wait(stdexec::starts_on(sched, stdexec::just(1)));
+```
+
+## Scheduler queries
+
+Schedulers can answer queries about their execution context:
+
+```cpp
+// Query forward progress guarantee
+auto guarantee = stdexec::get_forward_progress_guarantee(sched);
+// Returns: forward_progress_guarantee::concurrent,
+//          forward_progress_guarantee::parallel, or
+//          forward_progress_guarantee::weakly_parallel
+```
+
+## Transferring between schedulers
+
+Use `stdexec::starts_on`, `stdexec::continues_on`, and `stdexec::on` to move work between schedulers:
+
+```cpp
+exec::static_thread_pool pool_a(2);
+exec::static_thread_pool pool_b(4);
+
+auto sched_a = pool_a.get_scheduler();
+auto sched_b = pool_b.get_scheduler();
+
+// Start on pool_a, then continue on pool_b
+auto work = stdexec::starts_on(sched_a, stdexec::just(1))
+          | stdexec::continues_on(sched_b)
+          | stdexec::then([](int x) { return x + 1; });
+```
+
+See the [starts_on](/reference/adaptors/starts-on), [continues_on](/reference/adaptors/continues-on), and [on](/reference/adaptors/on) reference pages for details.
+
+## Writing a custom scheduler
+
+To implement a custom scheduler, provide a `schedule()` member function that returns a sender:
+
+```cpp
+struct my_scheduler {
+    using scheduler_concept = stdexec::scheduler_t;
+
+    auto schedule() {
+        return my_schedule_sender{*this};
+    }
+
+    bool operator==(my_scheduler const&) const noexcept { return true; }
+};
+```
+
+The returned sender must complete on your execution context when started.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Schedule a sender to start on a specific scheduler.
+  </Card>
+  <Card title="continues_on" icon="arrow-right" href="/reference/adaptors/continues-on">
+    Transfer continuation to a different scheduler.
+  </Card>
+  <Card title="Static thread pool" icon="server" href="/reference/contexts/static-thread-pool">
+    Full API reference for exec::static_thread_pool.
+  </Card>
+  <Card title="Custom algorithms" icon="wrench" href="/guides/custom-algorithms">
+    Write your own sender algorithms and schedulers.
+  </Card>
+</CardGroup>

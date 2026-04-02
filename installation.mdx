@@ -1,0 +1,114 @@
+---
+title: "Installation"
+description: "Add stdexec to your C++ project using CMake, CPM, or the NVHPC SDK."
+---
+
+`stdexec` is a header-only library. There are no compiled artifacts to build unless you want to run the tests or examples.
+
+## Compiler requirements
+
+`stdexec` requires C++20 (`-std=c++20`) and one of:
+
+| Compiler | Minimum version |
+|---|---|
+| GCC | 11+ |
+| Clang | 16+ |
+| MSVC | 14.43+ |
+| XCode | 16+ |
+| nvc++ | 25.9+ (required for GPU support) |
+
+<Note>
+  `stdexec` does not yet work with NVIDIA's `nvcc` compiler. GPU support requires `nvc++` with `-stdpar=gpu`.
+</Note>
+
+## CMake Package Manager (CPM)
+
+The recommended way to include `stdexec` in a CMake project is via [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake):
+
+```cmake
+cmake_minimum_required(VERSION 3.25.0 FATAL_ERROR)
+project(MyProject)
+
+# Add CPM to your project — see https://github.com/cpm-cmake/CPM.cmake#adding-cpm
+include(CPM.cmake)
+
+CPMAddPackage(
+  NAME stdexec
+  GITHUB_REPOSITORY NVIDIA/stdexec
+  GIT_TAG main
+)
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE STDEXEC::stdexec)
+```
+
+The `STDEXEC::stdexec` CMake target encapsulates all necessary include paths and compiler flags.
+
+## Manual CMake (add_subdirectory)
+
+If you have cloned `stdexec` as a subdirectory of your project:
+
+```bash
+git clone https://github.com/NVIDIA/stdexec.git third_party/stdexec
+```
+
+Then in your `CMakeLists.txt`:
+
+```cmake
+add_subdirectory(third_party/stdexec)
+target_link_libraries(my_app PRIVATE STDEXEC::stdexec)
+```
+
+## Direct include path
+
+As a header-only library, you can also just add the `include/` directory to your compiler's include search path:
+
+```bash
+g++ -std=c++20 -I/path/to/stdexec/include main.cpp -o my_app
+```
+
+No additional link flags are needed for the CPU-only portions.
+
+## NVIDIA NVHPC SDK
+
+Starting with NVHPC SDK 22.11, `stdexec` is available as an opt-in experimental feature:
+
+```bash
+nvc++ --experimental-stdpar -std=c++20 main.cpp
+```
+
+For GPU support add `-stdpar=gpu`:
+
+```bash
+nvc++ --experimental-stdpar -stdpar=gpu -std=c++20 main.cpp
+```
+
+The `stdexec`, `exec`, and `nvexec` headers are then available on the include path automatically.
+
+## Try it on Compiler Explorer
+
+You can try `stdexec` directly in the browser at [godbolt.org](https://godbolt.org/z/acaE93xq3) — select a GCC 11+ or Clang 16+ compiler with `-std=c++20`.
+
+## Building tests and examples
+
+The library itself requires no building, but to build the tests or examples:
+
+```bash
+# Configure
+cmake -S . -B build -GNinja
+
+# Build
+cmake --build build
+```
+
+To specify a compiler:
+
+```bash
+# GCC
+cmake -S . -B build -DCMAKE_CXX_COMPILER=$(which g++)
+
+# Clang with libc++
+cmake -S . -B build \
+    -DCMAKE_CXX_COMPILER=$(which clang++) \
+    -DCMAKE_CXX_FLAGS=-stdlib=libc++
+```

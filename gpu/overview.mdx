@@ -1,0 +1,156 @@
+---
+title: "GPU Support Overview"
+description: "Execute async pipelines on NVIDIA GPUs using nvexec schedulers and the nvc++ compiler."
+---
+
+`stdexec` provides NVIDIA GPU-specific extensions in the `nvexec` namespace. These schedulers let you execute sender pipelines directly on CUDA streams using the same `stdexec` algorithms you use on the CPU.
+
+## Requirements
+
+- NVIDIA NVHPC SDK 22.11+ with `nvc++` compiler
+- Compile with `--experimental-stdpar -stdpar=gpu`
+- C++20 standard: `-std=c++20`
+
+<Warning>
+  GPU support does not work with NVIDIA's `nvcc` compiler. You must use `nvc++` from the NVHPC SDK.
+</Warning>
+
+## Available schedulers
+
+### `nvexec::stream_scheduler`
+
+Schedules work on a single CUDA stream on device 0. Header: `<nvexec/stream_context.cuh>`
+
+```cpp
+#include <nvexec/stream_context.cuh>
+
+nvexec::stream_context ctx;
+auto sched = ctx.get_scheduler();
+```
+
+### `nvexec::multi_gpu_stream_scheduler`
+
+Schedules work across all visible GPUs. Header: `<nvexec/multi_gpu_context.cuh>`
+
+```cpp
+#include <nvexec/multi_gpu_context.cuh>
+
+nvexec::multi_gpu_stream_context ctx;
+auto sched = ctx.get_scheduler();
+```
+
+## How it works
+
+`nvexec` schedulers implement the standard `stdexec::scheduler` concept. This means all standard sender algorithms (`then`, `when_all`, `bulk`, etc.) work with GPU schedulers — their behaviour is automatically customized via **domain dispatch** to dispatch to GPU operations.
+
+```cpp
+#include <stdexec/execution.hpp>
+#include <nvexec/stream_context.cuh>
+
+int main() {
+    nvexec::stream_context ctx;
+    auto sched = ctx.get_scheduler();
+
+    // This runs on the GPU
+    auto work = stdexec::starts_on(sched,
+        stdexec::just(42)
+        | stdexec::then([](int x) { return x * 2; }));
+
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+    // result == 84, computed on GPU
+}
+```
+
+## Supported algorithms on GPU
+
+The following sender algorithms are customized for GPU execution by `nvexec`:
+
+| Algorithm | GPU behaviour |
+|---|---|
+| `stdexec::then` | Executes the function as a CUDA kernel |
+| `stdexec::upon_error` | Error handling on stream |
+| `stdexec::upon_stopped` | Stopped handling on stream |
+| `stdexec::starts_on` | Schedules work on the CUDA stream |
+| `stdexec::continues_on` | Transfers work to a different stream |
+| `stdexec::when_all` | Parallel GPU execution with stream synchronization |
+| `stdexec::let_value` | Dynamic chaining on GPU |
+| `stdexec::bulk` | GPU kernel launch with N-way parallelism |
+| `stdexec::split` | Multicasting a GPU sender |
+| `exec::ensure_started` | Eagerly starts GPU work |
+| `exec::start_detached` | Fire-and-forget GPU launch |
+
+## Bulk parallelism on GPU
+
+`stdexec::bulk` is particularly powerful on GPU — it maps directly to a CUDA kernel launch:
+
+```cpp
+#include <nvexec/stream_context.cuh>
+
+int main() {
+    nvexec::stream_context ctx;
+    auto sched = ctx.get_scheduler();
+
+    std::vector<float> data(1024);
+
+    auto work = stdexec::starts_on(sched, stdexec::just(std::span{data}))
+        | stdexec::bulk(stdexec::par, data.size(),
+            [](std::size_t i, std::span<float> d) {
+                d[i] = static_cast<float>(i) * 2.0f;
+            });
+
+    stdexec::sync_wait(std::move(work));
+}
+```
+
+## Mixing CPU and GPU work
+
+You can transfer between CPU and GPU schedulers in a single pipeline using `stdexec::continues_on`:
+
+```cpp
+nvexec::stream_context gpu_ctx;
+exec::static_thread_pool cpu_pool(4);
+
+auto gpu_sched = gpu_ctx.get_scheduler();
+auto cpu_sched = cpu_pool.get_scheduler();
+
+auto work =
+    // Start on CPU
+    stdexec::starts_on(cpu_sched, stdexec::just(input_data))
+    // Transfer to GPU for heavy computation
+    | stdexec::continues_on(gpu_sched)
+    | stdexec::then(compute_on_gpu)
+    // Transfer back to CPU for result handling
+    | stdexec::continues_on(cpu_sched)
+    | stdexec::then(process_result);
+```
+
+## NVTX profiling support
+
+`nvexec` includes NVTX integration for profiling GPU sender pipelines. Header: `<nvexec/nvtx.cuh>`
+
+## Compiler flags
+
+```bash
+# Enable GPU support
+nvc++ --experimental-stdpar -stdpar=gpu -std=c++20 my_app.cpp
+
+# Or via NVHPC SDK CMake
+target_compile_options(my_target PRIVATE --experimental-stdpar -stdpar=gpu)
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="stream_scheduler reference" icon="microchip" href="/gpu/stream-scheduler">
+    Full API for nvexec::stream_scheduler.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Set up the NVHPC SDK for GPU support.
+  </Card>
+  <Card title="bulk reference" icon="layer-group" href="/reference/adaptors/bulk">
+    Parallel bulk execution on CPU and GPU.
+  </Card>
+  <Card title="Custom algorithms" icon="wrench" href="/guides/custom-algorithms">
+    Domain customization for GPU algorithms.
+  </Card>
+</CardGroup>

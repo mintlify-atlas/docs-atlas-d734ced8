@@ -1,0 +1,120 @@
+---
+title: "bulk"
+description: "Execute a function N times in parallel, once for each index in a range."
+---
+
+`stdexec::bulk` runs a function N times in parallel — once for each index from `0` to `N-1`. It is the primary mechanism for data-parallel work and maps directly to GPU kernel launches when used with `nvexec` schedulers.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto bulk(sender auto snd,
+                    execution_policy auto policy,
+                    integral auto shape,
+                    auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::bulk(policy, shape, fn)`
+
+## Description
+
+`bulk(snd, policy, N, fn)` produces a sender that:
+
+1. Waits for `snd` to complete with value(s)
+2. Calls `fn(i, values...)` for each index `i` in `[0, N)`
+3. Invocations may run in parallel according to `policy`
+4. Completes with the same value(s) as `snd` once all invocations finish
+
+The function `fn` receives the index as its first argument, followed by (mutable references to) the values produced by `snd`.
+
+```cpp
+std::vector<int> data(1024, 0);
+
+auto work = stdexec::just(std::ref(data))
+    | stdexec::bulk(stdexec::par, data.size(),
+        [](std::size_t i, std::vector<int>& d) {
+            d[i] = static_cast<int>(i * i);
+        });
+
+stdexec::sync_wait(std::move(work));
+// data[i] == i*i for all i
+```
+
+## Execution policies
+
+`stdexec::bulk` accepts standard C++ execution policies:
+
+| Policy | Description |
+|---|---|
+| `stdexec::seq` (or `std::execution::seq`) | Sequential execution |
+| `stdexec::par` (or `std::execution::par`) | Parallel execution |
+| `stdexec::par_unseq` (or `std::execution::par_unseq`) | Parallel + vectorized |
+
+## Variants: `bulk_chunked` and `bulk_unchunked`
+
+`stdexec` also provides two variants for more control over work distribution:
+
+- **`stdexec::bulk_chunked`** — the scheduler divides `N` iterations into chunks and calls `fn(chunk_begin, chunk_end, values...)` per chunk. Used when the scheduler wants control over chunking (e.g., GPU thread blocks).
+- **`stdexec::bulk_unchunked`** — the scheduler calls `fn(i, values...)` once per index without chunking. Equivalent to `bulk` with `par`.
+
+## GPU bulk
+
+When used with `nvexec::stream_scheduler`, `bulk` dispatches to a CUDA kernel:
+
+```cpp
+#include <nvexec/stream_context.cuh>
+
+nvexec::stream_context ctx;
+auto sched = ctx.get_scheduler();
+
+std::vector<float> data(1024);
+
+auto work = stdexec::starts_on(sched, stdexec::just(std::span{data}))
+    | stdexec::bulk(stdexec::par, data.size(),
+        [](std::size_t i, std::span<float> d) {
+            d[i] = static_cast<float>(i) * 2.0f;
+        });
+
+stdexec::sync_wait(std::move(work));
+```
+
+## Completion signatures
+
+`bulk` passes through the completion signatures of `snd`. The values are forwarded unchanged after all bulk invocations complete.
+
+## Example: parallel transform
+
+```cpp
+exec::static_thread_pool pool(std::thread::hardware_concurrency());
+auto sched = pool.get_scheduler();
+
+std::vector<double> input(10000);
+std::iota(input.begin(), input.end(), 0.0);
+
+auto work = stdexec::starts_on(sched, stdexec::just(std::ref(input)))
+    | stdexec::bulk(stdexec::par, input.size(),
+        [](std::size_t i, std::vector<double>& v) {
+            v[i] = std::sqrt(v[i]);
+        });
+
+stdexec::sync_wait(std::move(work));
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="when_all" icon="layer-group" href="/reference/adaptors/when-all">
+    Parallel composition of distinct senders.
+  </Card>
+  <Card title="GPU support" icon="microchip" href="/gpu/overview">
+    Use bulk for GPU kernel launches.
+  </Card>
+  <Card title="static_thread_pool" icon="server" href="/reference/contexts/static-thread-pool">
+    CPU thread pool with bulk support.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build parallel pipelines.
+  </Card>
+</CardGroup>

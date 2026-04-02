@@ -1,0 +1,105 @@
+---
+title: "read_env"
+description: "Create a sender that reads a value from the receiver's environment."
+---
+
+`stdexec::read_env` is a sender factory that queries the receiver's environment at start time and delivers the result as a sender completion value.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto read_env(auto query_cpo) -> sender auto;
+```
+
+## Description
+
+`read_env(query)` returns a sender. When started, it calls `query(get_env(receiver))` to read a value from the receiver's environment, then completes with `set_value(result)`.
+
+This is useful for reading contextual information (like the current scheduler or stop token) inside a sender pipeline without explicit parameter passing.
+
+## Examples
+
+### Reading the current scheduler
+
+```cpp
+// Reads the scheduler from the environment and delivers it as a value
+auto get_sched = stdexec::read_env(stdexec::get_scheduler);
+
+auto work = get_sched
+    | stdexec::then([](auto sched) {
+        // Use the scheduler
+        return stdexec::starts_on(sched, stdexec::just(42));
+    });
+```
+
+### Reading the stop token
+
+```cpp
+auto check_stop = stdexec::read_env(stdexec::get_stop_token)
+    | stdexec::then([](auto token) {
+        if (token.stop_requested()) {
+            std::printf("Stop was requested!\n");
+        }
+    });
+```
+
+### Using inside a coroutine
+
+```cpp
+auto my_task() -> stdexec::task<void> {
+    // co_await read_env to get the stop token
+    auto token = co_await stdexec::read_env(stdexec::get_stop_token);
+
+    for (int i = 0; !token.stop_requested(); ++i) {
+        // do work...
+    }
+}
+```
+
+## Completion signatures
+
+```
+set_value_t(result_of_query_t)
+```
+
+where `result_of_query_t` is the return type of `query(env)`.
+
+If the query is not supported by the environment, the program is ill-formed.
+
+## Common query CPOs
+
+| Query | Return type | Description |
+|---|---|---|
+| `stdexec::get_scheduler` | `scheduler` | The current scheduler |
+| `stdexec::get_delegation_scheduler` | `scheduler` | Scheduler for delegation |
+| `stdexec::get_stop_token` | `StopToken` | Cancellation token |
+| `stdexec::get_allocator` | `Allocator` | Dynamic memory allocator |
+
+## Relationship to `get_scheduler()` and `get_stop_token()`
+
+The zero-argument forms `stdexec::get_scheduler()` and `stdexec::get_stop_token()` are shorthands that return a sender equivalent to `read_env(stdexec::get_scheduler)` and `read_env(stdexec::get_stop_token)` respectively:
+
+```cpp
+// These are equivalent
+auto s1 = stdexec::read_env(stdexec::get_scheduler);
+auto s2 = stdexec::get_scheduler(); // zero-argument form
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Environments" icon="sliders" href="/concepts/environments">
+    How environments work and what they contain.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Use stop tokens from the environment.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand get_scheduler and execution contexts.
+  </Card>
+  <Card title="Coroutines" icon="arrow-rotate-right" href="/guides/coroutines">
+    Read environment values in task coroutines.
+  </Card>
+</CardGroup>

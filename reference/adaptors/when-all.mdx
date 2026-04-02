@@ -1,0 +1,123 @@
+---
+title: "when_all"
+description: "Run multiple senders concurrently and collect all their results."
+---
+
+`stdexec::when_all` takes multiple senders, runs them concurrently, and completes when all of them succeed — delivering all results together. If any sender errors or stops, the others are cancelled.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto when_all(sender auto... senders) -> sender auto;
+```
+
+## Description
+
+`when_all(s1, s2, ..., sN)` produces a sender that:
+
+1. Starts all `N` senders concurrently
+2. Waits for all to complete with `set_value`
+3. Delivers all values as a combined `set_value(v1..., v2..., ..., vN...)`
+
+If **any** sender completes with `set_error` or `set_stopped`, `when_all` requests cancellation of the remaining senders (via stop token) and propagates the first non-value completion.
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+auto work = stdexec::when_all(
+    stdexec::starts_on(sched, stdexec::just(1)),
+    stdexec::starts_on(sched, stdexec::just(2)),
+    stdexec::starts_on(sched, stdexec::just(3))
+);
+
+auto [a, b, c] = stdexec::sync_wait(std::move(work)).value();
+// a == 1, b == 2, c == 3
+```
+
+## Result type
+
+The values from all senders are concatenated into a single `set_value` completion:
+
+```cpp
+// sender A produces: set_value_t(int)
+// sender B produces: set_value_t(double, std::string)
+// when_all(A, B) produces: set_value_t(int, double, std::string)
+```
+
+Senders that produce `set_value_t()` (void) contribute no values to the result.
+
+## Error and cancellation handling
+
+```cpp
+auto work = stdexec::when_all(
+    long_running_task(),
+    stdexec::just_error(std::make_exception_ptr(std::runtime_error{"fail"}))
+);
+
+// long_running_task gets a stop request; the error is propagated
+try {
+    stdexec::sync_wait(std::move(work));
+} catch (std::runtime_error const& e) {
+    std::printf("Error: %s\n", e.what());
+}
+```
+
+## `when_all_with_variant`
+
+`stdexec::when_all_with_variant` is a variant of `when_all` that wraps each sender's values in `std::variant` before combining. Use it when the individual senders have multiple possible value types.
+
+```cpp
+auto work = stdexec::when_all_with_variant(sender_a, sender_b);
+```
+
+## Parallel computation example
+
+```cpp
+exec::static_thread_pool pool(std::thread::hardware_concurrency());
+auto sched = pool.get_scheduler();
+
+auto square = [](int x) { return x * x; };
+
+auto work = stdexec::when_all(
+    stdexec::starts_on(sched, stdexec::just(3) | stdexec::then(square)),
+    stdexec::starts_on(sched, stdexec::just(4) | stdexec::then(square)),
+    stdexec::starts_on(sched, stdexec::just(5) | stdexec::then(square))
+) | stdexec::then([](int a, int b, int c) { return a + b + c; });
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 50  (9 + 16 + 25)
+```
+
+## `exec::when_any`
+
+Header: `<exec/when_any.hpp>`
+
+`exec::when_any` is the dual of `when_all` — it completes as soon as **any** of the senders completes successfully, cancelling the rest:
+
+```cpp
+#include <exec/when_any.hpp>
+
+// Completes with whichever of a, b, c finishes first
+auto work = exec::when_any(task_a(), task_b(), task_c());
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Schedule individual tasks on a thread pool.
+  </Card>
+  <Card title="bulk" icon="layer-group" href="/reference/adaptors/bulk">
+    N-way parallelism over a range of indices.
+  </Card>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Spawn dynamic numbers of tasks.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build parallel async pipelines.
+  </Card>
+</CardGroup>

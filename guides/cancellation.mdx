@@ -1,0 +1,165 @@
+---
+title: "Cancellation"
+description: "Structured cancellation with stop tokens — safely stop in-flight async operations."
+---
+
+`stdexec` uses **stop tokens** for structured cancellation. Stop tokens provide a cooperative mechanism for requesting that an operation stop early. Operations check the token and respond by completing with `set_stopped()`.
+
+## Stop tokens
+
+A **stop token** is a read-only handle that an operation can poll to check whether cancellation has been requested. Three types are available:
+
+| Type | Description |
+|---|---|
+| `stdexec::inplace_stop_token` | Lightweight token backed by `inplace_stop_source`. No heap allocation. |
+| `stdexec::never_stop_token` | Always returns `stop_requested() == false`. Use when cancellation is not needed. |
+| `std::stop_token` | Standard library stop token (C++20) |
+
+## Stop sources
+
+A **stop source** owns the cancellation state. Request a stop via `request_stop()`:
+
+```cpp
+stdexec::inplace_stop_source stop_source;
+stdexec::inplace_stop_token  token = stop_source.get_token();
+
+// In another thread or callback:
+stop_source.request_stop(); // signals all tokens derived from this source
+```
+
+## How cancellation propagates
+
+Stop tokens flow through the async pipeline via the receiver's **environment**. When a scheduler or algorithm supports cancellation, it queries the environment for the stop token and checks it periodically:
+
+```cpp
+// The stop token is set in the environment automatically by many contexts
+auto pipeline = stdexec::starts_on(sched, some_long_operation());
+
+// exec::async_scope also propagates stop tokens to all spawned work
+```
+
+## Checking for cancellation in custom code
+
+To check for cancellation inside a custom operation:
+
+```cpp
+auto my_operation = []() -> stdexec::task<int> {
+    // Read the stop token from the environment
+    auto token = co_await stdexec::read_env(stdexec::get_stop_token);
+
+    for (int i = 0; i < 1000; ++i) {
+        if (token.stop_requested()) {
+            co_return -1; // or complete with set_stopped
+        }
+        // do work
+    }
+    co_return 0;
+};
+```
+
+## Stop callbacks
+
+Register a callback to run when a stop is requested:
+
+```cpp
+stdexec::inplace_stop_source source;
+auto token = source.get_token();
+
+// Callback is called immediately if stop already requested
+stdexec::inplace_stop_callback cb{token, [] {
+    std::printf("Stop requested!\n");
+}};
+
+source.request_stop(); // prints "Stop requested!"
+```
+
+The callback runs either when `request_stop()` is called, or immediately during construction if the stop has already been requested.
+
+## `when_all` and cancellation
+
+`stdexec::when_all` is cancellation-aware. If any constituent sender completes with an error or `set_stopped()`, it requests cancellation of the remaining senders and propagates the first non-value completion:
+
+```cpp
+auto work = stdexec::when_all(
+    long_running_task_a(),
+    task_that_fails_fast()  // if this errors, task_a gets a stop request
+);
+```
+
+## `exec::async_scope` and cancellation
+
+`exec::async_scope` propagates an `inplace_stop_source` to all work spawned through it. Cancelling the scope requests cancellation of all spawned tasks:
+
+```cpp
+exec::async_scope scope;
+
+scope.spawn(some_long_task());
+scope.spawn(another_long_task());
+
+// Cancel all spawned work
+scope.request_stop();
+
+// Wait for all work to finish
+stdexec::sync_wait(scope.on_empty());
+```
+
+## Using `never_stop_token`
+
+When writing a receiver that does not participate in cancellation, use `never_stop_token`:
+
+```cpp
+struct my_receiver {
+    using receiver_concept = stdexec::receiver_t;
+
+    void set_value(auto&&...) noexcept { /* ... */ }
+    void set_error(std::exception_ptr) noexcept { /* ... */ }
+    void set_stopped() noexcept { /* ... */ }
+
+    auto get_env() const noexcept {
+        return stdexec::prop{stdexec::get_stop_token, stdexec::never_stop_token{}};
+    }
+};
+```
+
+## Example: cancellable operation
+
+```cpp
+#include <stdexec/execution.hpp>
+#include <exec/static_thread_pool.hpp>
+
+int main() {
+    exec::static_thread_pool pool(4);
+    auto sched = pool.get_scheduler();
+
+    stdexec::inplace_stop_source stop;
+
+    // Build a pipeline that respects cancellation
+    auto work = stdexec::starts_on(sched, stdexec::just(42));
+
+    // Request stop before the work completes (in a real app this
+    // would come from a signal handler, timeout, or user action)
+    // stop.request_stop();
+
+    auto result = stdexec::sync_wait(std::move(work));
+    if (!result) {
+        std::printf("Stopped.\n");
+    }
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Handle errors alongside stopped signals.
+  </Card>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Manage dynamic task lifetimes with async_scope.
+  </Card>
+  <Card title="Environments" icon="sliders" href="/concepts/environments">
+    How stop tokens flow through the environment.
+  </Card>
+  <Card title="Coroutines" icon="arrow-rotate-right" href="/guides/coroutines">
+    Cancellation in coroutine-based code.
+  </Card>
+</CardGroup>

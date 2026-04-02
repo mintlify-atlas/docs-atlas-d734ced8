@@ -1,0 +1,126 @@
+---
+title: "Operation States"
+description: "Operation states are the in-progress representation of an async computation, created by connecting a sender to a receiver."
+---
+
+An **operation state** is the result of connecting a sender to a receiver. It holds all the state needed for an in-progress computation and is started explicitly.
+
+## The operation state concept
+
+```cpp
+template <class O>
+concept operation_state =
+    std::destructible<O> &&
+    requires(O& op) {
+        { stdexec::start(op) } noexcept -> std::same_as<void>;
+    };
+```
+
+An operation state must:
+- Be destructible
+- Have a `start()` member function (or support `stdexec::start(op)`) that is `noexcept`
+
+## Creating an operation state
+
+You create an operation state by calling `stdexec::connect`:
+
+```cpp
+auto sender   = stdexec::just(42);
+auto receiver = my_receiver{};
+
+// Connect -> operation state
+auto op = stdexec::connect(std::move(sender), std::move(receiver));
+```
+
+`op` now holds everything needed to run the computation: the sender's data and the receiver.
+
+## Starting an operation
+
+Calling `stdexec::start(op)` launches the async work:
+
+```cpp
+stdexec::start(op);
+// The computation begins. At some later point (possibly immediately),
+// one of set_value, set_error, or set_stopped will be called on the receiver.
+```
+
+`start()` is guaranteed to be `noexcept`. If starting the operation might fail, the error is delivered via `set_error` on the receiver.
+
+## Lifetime rules
+
+<Warning>
+  The operation state must remain alive from the point `start()` is called until one of the completion functions is invoked. Destroying the operation state before completion is undefined behaviour.
+</Warning>
+
+This is an important constraint. In practice, the `stdexec` consumer algorithms manage this lifetime for you:
+
+- `stdexec::sync_wait` stores the op-state on the stack and blocks until complete
+- `exec::start_detached` heap-allocates the op-state and deletes it on completion
+- `exec::async_scope::spawn` manages lifetime through a counting scope
+
+## Operation states are immovable
+
+An operation state cannot be moved or copied after construction. This allows it to safely store `this` pointers or use fixed addresses for lock-free operations.
+
+```cpp
+auto op = stdexec::connect(sender, receiver);
+// auto op2 = std::move(op); // ERROR: operation states are not movable
+stdexec::start(op);
+```
+
+## Inline vs. deferred completion
+
+Some senders complete synchronously — the operation state calls a completion function before `start()` returns. Others schedule work and complete asynchronously. Both are valid:
+
+```cpp
+// just() completes synchronously (inline)
+auto op = stdexec::connect(stdexec::just(42), my_receiver{});
+stdexec::start(op); // set_value(42) called before this returns
+
+// starts_on(pool_sched, ...) completes asynchronously
+auto op2 = stdexec::connect(
+    stdexec::starts_on(sched, stdexec::just(42)), my_receiver{});
+stdexec::start(op2); // set_value called later, from pool thread
+```
+
+## Direct use vs. via algorithms
+
+You rarely interact with operation states directly. The typical pattern is:
+
+```cpp
+// High-level: use sync_wait (hides the operation state)
+auto [v] = stdexec::sync_wait(stdexec::just(42)).value();
+
+// Low-level: manage the operation state yourself
+struct counting_receiver {
+    using receiver_concept = stdexec::receiver_t;
+    std::atomic<int>* count;
+    void set_value() noexcept { count->fetch_add(1); }
+    void set_error(std::exception_ptr) noexcept {}
+    void set_stopped() noexcept {}
+    auto get_env() const noexcept {
+        return stdexec::prop{stdexec::get_stop_token, stdexec::never_stop_token{}};
+    }
+};
+
+std::atomic<int> counter{0};
+auto op = stdexec::connect(stdexec::just(), counting_receiver{&counter});
+stdexec::start(op);
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Senders and Receivers" icon="arrow-right-arrow-left" href="/concepts/senders-receivers">
+    The full sender/receiver model.
+  </Card>
+  <Card title="sync_wait" icon="pause" href="/reference/consumers/sync-wait">
+    The primary consumer algorithm that manages op-state lifetime.
+  </Card>
+  <Card title="start_detached" icon="rocket" href="/reference/consumers/start-detached">
+    Fire-and-forget execution with managed lifetime.
+  </Card>
+  <Card title="Custom algorithms" icon="wrench" href="/guides/custom-algorithms">
+    Write algorithms that connect senders to receivers.
+  </Card>
+</CardGroup>

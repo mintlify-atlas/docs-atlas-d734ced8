@@ -1,0 +1,75 @@
+---
+title: "Introduction"
+description: "stdexec is the reference implementation of std::execution, the C++26 framework for asynchronous and parallel programming."
+---
+
+`stdexec` is an experimental reference implementation of the **Senders** model of asynchronous programming, proposed in [P2300](https://wg21.link/p2300) and accepted into the C++26 Standard.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    Run your first async program in minutes.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Add stdexec to your CMake or NVHPC project.
+  </Card>
+  <Card title="Core Concepts" icon="book" href="/concepts/senders-receivers">
+    Understand Senders, Receivers, and Schedulers.
+  </Card>
+  <Card title="API Reference" icon="code" href="/reference/factories/just">
+    Browse the full algorithm and context API.
+  </Card>
+</CardGroup>
+
+## What is stdexec?
+
+`stdexec` provides a modern, composable, and efficient abstraction for asynchronous programming in C++. It solves problems that plague legacy async mechanisms like `std::async`, futures, callbacks, threads, and mutexes:
+
+- **No unified model** — each library (Boost, Folly, Abseil) uses incompatible async primitives
+- **No execution control** — no way to specify *where* work runs
+- **Runtime overhead** — dynamic allocations, shared ownership, and reference counting
+- **Hard to compose** — chaining async operations is error-prone and verbose
+- **No structured cancellation** — stopping work in-flight is difficult and unsafe
+
+The Senders model solves all of these by introducing a compositional model of async computations that separates concerns cleanly.
+
+## Key benefits
+
+<AccordionGroup>
+  <Accordion title="Zero-overhead composition">
+    Sender pipelines are entirely compile-time. No virtual dispatch, no heap allocation, no reference counting — the compiler inlines everything and produces optimal machine code.
+  </Accordion>
+  <Accordion title="Unified async model">
+    The same abstractions work for compute, I/O, networking, UI, and GPU kernels. Write one algorithm; run it anywhere.
+  </Accordion>
+  <Accordion title="Structured cancellation">
+    Stop tokens propagate through the entire call graph. Cancellation is cooperative and safe by construction.
+  </Accordion>
+  <Accordion title="Coroutine integration">
+    `co_await` any sender inside an `stdexec::task<T>` coroutine. All awaitables are also valid senders.
+  </Accordion>
+  <Accordion title="GPU support">
+    NVIDIA-specific extensions in the `nvexec` namespace let you schedule work directly onto CUDA streams using the same algorithms.
+  </Accordion>
+</AccordionGroup>
+
+## Repository structure
+
+| Header path | Namespace | Description |
+|---|---|---|
+| `<stdexec/execution.hpp>` | `stdexec::` | C++26-approved algorithms and concepts |
+| `<exec/...>` | `exec::` | Generic extensions (thread pools, scopes, coroutines) |
+| `<nvexec/...>` | `nvexec::` | NVIDIA GPU-specific schedulers and adaptors |
+
+## Standardization status
+
+The core Sender model has been **accepted into C++26**. Additional facilities accepted include:
+
+- A system-level parallel scheduler (`stdexec::parallel_scheduler`)
+- A sender-aware coroutine task type (`stdexec::task<T>`)
+- An async scope for spawning tasks dynamically (`exec::async_scope`)
+
+Networking interop is being explored for C++29.
+
+<Note>
+  `stdexec` is experimental in nature and subject to change without warning. It is not yet recommended for production use without understanding the stability guarantees.
+</Note>

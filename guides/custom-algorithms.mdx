@@ -1,0 +1,214 @@
+---
+title: "Writing Custom Algorithms"
+description: "Implement your own sender algorithms, custom schedulers, and domain customizations."
+---
+
+`stdexec` is designed to be extended. You can write custom sender algorithms, custom schedulers, and customize how existing algorithms behave for your types via **domains**.
+
+## Writing a custom sender
+
+The minimal sender implements `sender_concept`, `completion_signatures`, and a `connect` member:
+
+```cpp
+#include <stdexec/execution.hpp>
+
+struct my_sender {
+    using sender_concept = stdexec::sender_t;
+    using completion_signatures = stdexec::completion_signatures<
+        stdexec::set_value_t(int),
+        stdexec::set_error_t(std::exception_ptr)
+    >;
+
+    template <class Receiver>
+    struct operation {
+        using operation_state_concept = stdexec::operation_state_t;
+        Receiver receiver_;
+
+        void start() & noexcept {
+            try {
+                stdexec::set_value(std::move(receiver_), 42);
+            } catch (...) {
+                stdexec::set_error(std::move(receiver_),
+                                   std::current_exception());
+            }
+        }
+    };
+
+    template <class Receiver>
+    auto connect(Receiver rcvr) const -> operation<Receiver> {
+        return {std::move(rcvr)};
+    }
+};
+```
+
+<Note>
+  The operation state must be nothrow-startable. If starting the work might fail, deliver the error via `set_error` on the receiver inside `start()`.
+</Note>
+
+## Writing a sender adaptor
+
+A sender adaptor takes an input sender and transforms its behaviour. Use `stdexec::sender_adaptor_closure` to enable pipe syntax:
+
+```cpp
+template <class InputSender>
+struct my_transform_sender {
+    using sender_concept = stdexec::sender_t;
+    InputSender input_;
+
+    // Compute completion signatures based on the input sender
+    template <class... Env>
+    static auto get_completion_signatures() {
+        // Transform the value types of InputSender
+        return stdexec::completion_signatures<stdexec::set_value_t(std::string)>{};
+    }
+
+    template <class Receiver>
+    struct operation { /* ... */ };
+
+    template <class Receiver>
+    auto connect(Receiver rcvr) && -> operation<Receiver> {
+        return {std::move(input_), std::move(rcvr)};
+    }
+};
+
+// Enable pipe syntax via a factory closure
+struct my_transform_t : stdexec::sender_adaptor_closure<my_transform_t> {
+    template <stdexec::sender S>
+    auto operator()(S&& sender) const {
+        return my_transform_sender<std::decay_t<S>>{std::forward<S>(sender)};
+    }
+};
+
+inline constexpr my_transform_t my_transform{};
+
+// Usage:
+auto result = stdexec::just(42) | my_transform;
+```
+
+## Writing a custom receiver
+
+Receivers are the "back end" of an algorithm. Implement the three completion functions:
+
+```cpp
+struct logging_receiver {
+    using receiver_concept = stdexec::receiver_t;
+
+    template <class... Values>
+    void set_value(Values&&... vals) noexcept {
+        std::printf("Completed with value\n");
+        // forward to next receiver...
+    }
+
+    void set_error(std::exception_ptr e) noexcept {
+        std::printf("Completed with error\n");
+    }
+
+    void set_stopped() noexcept {
+        std::printf("Stopped\n");
+    }
+
+    auto get_env() const noexcept {
+        return stdexec::prop{stdexec::get_stop_token, stdexec::never_stop_token{}};
+    }
+};
+```
+
+## Writing a custom scheduler
+
+A scheduler provides `schedule()` and is equality-comparable:
+
+```cpp
+class my_scheduler {
+public:
+    using scheduler_concept = stdexec::scheduler_t;
+
+    struct sender {
+        using sender_concept   = stdexec::sender_t;
+        using completion_signatures =
+            stdexec::completion_signatures<stdexec::set_value_t()>;
+
+        template <class Receiver>
+        struct op {
+            using operation_state_concept = stdexec::operation_state_t;
+            Receiver rcvr_;
+            void start() & noexcept {
+                // Schedule rcvr_ to run on your execution context
+                stdexec::set_value(std::move(rcvr_));
+            }
+        };
+
+        template <class Receiver>
+        auto connect(Receiver rcvr) const -> op<Receiver> {
+            return {std::move(rcvr)};
+        }
+    };
+
+    auto schedule() const -> sender { return {}; }
+
+    bool operator==(my_scheduler const&) const noexcept { return true; }
+};
+
+static_assert(stdexec::scheduler<my_scheduler>);
+```
+
+## Domain customization
+
+**Domains** let you customize how standard algorithms behave when they encounter senders from your scheduler. This enables algorithms like `stdexec::bulk` to dispatch to a GPU kernel when the current scheduler is an `nvexec::stream_scheduler`.
+
+A domain is attached to a scheduler via `get_completion_domain` or `get_domain`:
+
+```cpp
+struct my_domain : stdexec::default_domain {
+    // Customize transform_sender for your senders
+    template <class Sender, class Env>
+    static auto transform_sender(Sender&& sndr, Env const& env) {
+        // Return a customized sender
+        return std::forward<Sender>(sndr);
+    }
+};
+
+class my_scheduler {
+    // ...
+    auto query(stdexec::get_completion_domain_t<stdexec::set_value_t>) const noexcept
+        -> my_domain { return {}; }
+};
+```
+
+## The `exec::receiver_adaptor` utility
+
+`exec::receiver_adaptor` makes it easier to implement receivers that delegate most completions to a base receiver:
+
+```cpp
+#include <exec/receiver_adaptor.hpp>
+
+template <class BaseReceiver>
+struct my_receiver_adaptor
+    : exec::receiver_adaptor<my_receiver_adaptor<BaseReceiver>, BaseReceiver>
+{
+    using Base = exec::receiver_adaptor<my_receiver_adaptor, BaseReceiver>;
+
+    // Only override what you need
+    template <class... Values>
+    void set_value(Values&&... vals) && noexcept {
+        std::printf("Got a value!\n");
+        stdexec::set_value(std::move(this->base()), std::forward<Values>(vals)...);
+    }
+};
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Senders and Receivers" icon="arrow-right-arrow-left" href="/concepts/senders-receivers">
+    The core concepts to understand before writing custom algorithms.
+  </Card>
+  <Card title="Operation States" icon="play" href="/concepts/operation-states">
+    Lifetime rules for custom operation states.
+  </Card>
+  <Card title="Environments" icon="sliders" href="/concepts/environments">
+    Propagate context through custom algorithms.
+  </Card>
+  <Card title="GPU Support" icon="microchip" href="/gpu/overview">
+    Domain customization for GPU execution.
+  </Card>
+</CardGroup>

@@ -1,0 +1,150 @@
+---
+title: "Coroutine Integration"
+description: "Use co_await with senders inside stdexec::task<T> coroutines for ergonomic async programming."
+---
+
+`stdexec` provides first-class coroutine integration. You can `co_await` any sender inside an `stdexec::task<T>` coroutine, and any awaitable can be used as a sender in sender algorithms.
+
+## `stdexec::task<T>`
+
+`stdexec::task<T>` is a sender-aware coroutine type. It is itself a sender, so it composes with all sender algorithms. Header: `<stdexec/execution.hpp>` (included via `execution.hpp`).
+
+```cpp
+#include <stdexec/execution.hpp>
+
+auto fetch_value() -> stdexec::task<int> {
+    // co_await any sender inside a task
+    int x = co_await stdexec::just(42);
+    co_return x * 2;
+}
+
+int main() {
+    auto [result] = stdexec::sync_wait(fetch_value()).value();
+    // result == 84
+}
+```
+
+## co_await with senders
+
+Any sender that has exactly one `set_value_t` completion signature is **awaitable** inside `stdexec::task`:
+
+```cpp
+auto my_task() -> stdexec::task<int> {
+    // Await a simple sender
+    int a = co_await stdexec::just(1);
+
+    // Await a scheduled computation
+    exec::static_thread_pool pool(2);
+    int b = co_await stdexec::starts_on(
+        pool.get_scheduler(),
+        stdexec::just(2)
+    );
+
+    co_return a + b;
+}
+```
+
+If the sender completes with `set_error_t`, the coroutine throws the error as an exception. If it completes with `set_stopped_t`, the coroutine's enclosing scope is cancelled.
+
+## Composing tasks with sender algorithms
+
+Because `stdexec::task<T>` is a sender, you can use it with any sender algorithm:
+
+```cpp
+auto task_a() -> stdexec::task<int> { co_return 1; }
+auto task_b() -> stdexec::task<int> { co_return 2; }
+
+int main() {
+    // Run two coroutines in parallel
+    auto work = stdexec::when_all(task_a(), task_b())
+        | stdexec::then([](int a, int b) { return a + b; });
+
+    auto [sum] = stdexec::sync_wait(std::move(work)).value();
+    // sum == 3
+}
+```
+
+## Coroutines as senders
+
+Awaitables can be used as senders in sender pipelines. When connected and started, they behave like senders that complete with the coroutine's return value:
+
+```cpp
+// A coroutine is a sender
+auto coro_sender = my_task(); // returns stdexec::task<int>, which is a sender
+
+auto pipeline = std::move(coro_sender)
+    | stdexec::then([](int x) { return x + 10; });
+```
+
+## Handling stopped signals
+
+Use `stdexec::stopped_as_optional` to convert a possible stopped completion into an `std::optional`:
+
+```cpp
+auto my_task() -> stdexec::task<std::optional<int>> {
+    co_return co_await stdexec::stopped_as_optional(some_cancellable_sender());
+    // Returns std::nullopt if cancelled, or the value wrapped in optional
+}
+```
+
+## Stop tokens in coroutines
+
+`stdexec::task<T>` propagates a stop token through its environment. Child operations can query it:
+
+```cpp
+auto async_stop_token() -> stdexec::task<stdexec::inplace_stop_token> {
+    // get_stop_token() reads from the environment
+    auto token = co_await stdexec::stopped_as_optional(stdexec::get_stop_token());
+    co_return token.value_or(stdexec::inplace_stop_token{});
+}
+```
+
+## Example: multi-level async pipelines
+
+```cpp
+auto fetch_data(int id) -> stdexec::task<std::string> {
+    // Simulate async work
+    co_return std::to_string(id * 100);
+}
+
+auto process(std::string data) -> stdexec::task<int> {
+    co_return static_cast<int>(data.size());
+}
+
+auto pipeline() -> stdexec::task<int> {
+    auto data   = co_await fetch_data(42);
+    auto result = co_await process(std::move(data));
+    co_return result;
+}
+
+int main() {
+    auto [n] = stdexec::sync_wait(pipeline()).value();
+}
+```
+
+## Coroutine requirements
+
+- The compiler must support C++20 coroutines
+- `stdexec::task<T>` requires `<stdexec/execution.hpp>`
+- Using `stdexec::task<T>` with NVHPC requires checking `STDEXEC_NO_STDCPP_COROUTINES()`
+
+<Note>
+  Coroutine support is not available when `STDEXEC_NO_STDCPP_COROUTINES()` returns true (e.g., some NVHPC configurations). Check this macro before using `stdexec::task`.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Handle errors in coroutine-based pipelines.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Use stop tokens for structured cancellation.
+  </Card>
+  <Card title="Composition guide" icon="puzzle-piece" href="/guides/composition">
+    Combine coroutines with sender algorithms.
+  </Card>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Spawn coroutines dynamically within a scope.
+  </Card>
+</CardGroup>

@@ -1,0 +1,143 @@
+---
+title: "nvexec Stream Schedulers"
+description: "API reference for nvexec::stream_scheduler and nvexec::multi_gpu_stream_scheduler."
+---
+
+`nvexec` provides two GPU schedulers for executing sender pipelines on NVIDIA CUDA streams. Both require the NVHPC SDK `nvc++` compiler with `-stdpar=gpu`.
+
+## `nvexec::stream_context` and `nvexec::stream_scheduler`
+
+Header: `<nvexec/stream_context.cuh>`
+
+`nvexec::stream_context` is the execution context that manages a CUDA stream on device 0. Obtain a scheduler handle from it with `get_scheduler()`.
+
+```cpp
+#include <nvexec/stream_context.cuh>
+
+nvexec::stream_context ctx;
+nvexec::stream_scheduler sched = ctx.get_scheduler();
+```
+
+### `stream_context` members
+
+| Member | Description |
+|---|---|
+| `stream_context()` | Constructs a context bound to device 0 |
+| `get_scheduler()` | Returns a `stream_scheduler` handle |
+
+### `stream_scheduler` members
+
+| Member | Description |
+|---|---|
+| `schedule()` | Returns a sender that begins work on the CUDA stream |
+| `operator==` | Equality comparison — same stream context |
+
+### Example
+
+```cpp
+#include <stdexec/execution.hpp>
+#include <nvexec/stream_context.cuh>
+
+int main() {
+    nvexec::stream_context ctx;
+    auto sched = ctx.get_scheduler();
+
+    auto work = stdexec::starts_on(sched,
+        stdexec::just(10)
+        | stdexec::then([](int x) { return x * x; }));
+
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+    // result == 100
+}
+```
+
+## `nvexec::multi_gpu_stream_context` and `nvexec::multi_gpu_stream_scheduler`
+
+Header: `<nvexec/multi_gpu_context.cuh>`
+
+`nvexec::multi_gpu_stream_context` manages CUDA streams across all visible GPUs. The scheduler distributes work across all devices.
+
+```cpp
+#include <nvexec/multi_gpu_context.cuh>
+
+nvexec::multi_gpu_stream_context ctx;
+auto sched = ctx.get_scheduler();
+```
+
+### Example: multi-GPU bulk
+
+```cpp
+#include <nvexec/multi_gpu_context.cuh>
+#include <stdexec/execution.hpp>
+
+int main() {
+    nvexec::multi_gpu_stream_context ctx;
+    auto sched = ctx.get_scheduler();
+
+    std::vector<float> data(4096);
+
+    auto work = stdexec::starts_on(sched, stdexec::just(std::span{data}))
+        | stdexec::bulk(stdexec::par, data.size(),
+            [](std::size_t i, std::span<float> d) {
+                d[i] = static_cast<float>(i);
+            });
+
+    stdexec::sync_wait(std::move(work));
+}
+```
+
+## Forward progress guarantee
+
+Both schedulers report `forward_progress_guarantee::weakly_parallel` from `stdexec::get_forward_progress_guarantee`.
+
+## Completion domain
+
+`nvexec` schedulers expose a `stream_domain` via `get_completion_domain`. This domain customizes how standard sender algorithms dispatch to GPU operations.
+
+## Supported algorithms
+
+The following standard algorithms are customized for GPU execution when used with an `nvexec` scheduler:
+
+- `stdexec::then`
+- `stdexec::upon_error`
+- `stdexec::upon_stopped`
+- `stdexec::let_value`, `stdexec::let_error`, `stdexec::let_stopped`
+- `stdexec::starts_on`
+- `stdexec::continues_on`
+- `stdexec::when_all`
+- `stdexec::bulk`
+- `exec::split`
+- `exec::ensure_started`
+- `exec::start_detached`
+- `nvexec::reduce` (GPU-specific reduction)
+
+## Compiler and platform requirements
+
+- NVHPC SDK 22.11+
+- `nvc++` with `--experimental-stdpar -stdpar=gpu`
+- C++20 or later
+
+```bash
+nvc++ --experimental-stdpar -stdpar=gpu -std=c++20 my_gpu_app.cpp
+```
+
+<Warning>
+  `nvexec` schedulers do not work with `nvcc`. You must use the `nvc++` compiler from the NVHPC SDK.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="GPU overview" icon="microchip" href="/gpu/overview">
+    Overview of GPU support in stdexec.
+  </Card>
+  <Card title="bulk reference" icon="layer-group" href="/reference/adaptors/bulk">
+    Parallel bulk execution on CPU and GPU.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Set up the NVHPC SDK.
+  </Card>
+  <Card title="Custom algorithms" icon="wrench" href="/guides/custom-algorithms">
+    Extend nvexec with domain customization.
+  </Card>
+</CardGroup>

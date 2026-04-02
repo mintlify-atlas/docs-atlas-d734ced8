@@ -1,122 +1,106 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "theme": "aspen",
+  "name": "stdexec",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#76b900",
+    "light": "#8fd400",
+    "dark": "#5a8c00"
   },
   "favicon": "/favicon.svg",
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "installation"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "concepts/senders-receivers",
+              "concepts/schedulers",
+              "concepts/operation-states",
+              "concepts/environments"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Guides",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "guides/composition",
+              "guides/coroutines",
+              "guides/error-handling",
+              "guides/cancellation",
+              "guides/custom-algorithms"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "GPU Support",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "gpu/overview",
+              "gpu/stream-scheduler"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Sender Factories",
             "pages": [
-              "api-reference/introduction"
+              "reference/factories/just",
+              "reference/factories/schedule",
+              "reference/factories/read-env"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Sender Adaptors",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "reference/adaptors/then",
+              "reference/adaptors/let-value",
+              "reference/adaptors/starts-on",
+              "reference/adaptors/continues-on",
+              "reference/adaptors/on",
+              "reference/adaptors/when-all",
+              "reference/adaptors/bulk",
+              "reference/adaptors/stopped-as-error"
+            ]
+          },
+          {
+            "group": "Sender Consumers",
+            "pages": [
+              "reference/consumers/sync-wait",
+              "reference/consumers/start-detached"
+            ]
+          },
+          {
+            "group": "Execution Contexts",
+            "pages": [
+              "reference/contexts/static-thread-pool",
+              "reference/contexts/parallel-scheduler",
+              "reference/contexts/async-scope"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
+    ]
   },
   "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
     "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
+      "type": "github",
+      "href": "https://github.com/NVIDIA/stdexec"
     }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
   },
   "footer": {
     "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
+      "github": "https://github.com/NVIDIA/stdexec"
     }
   }
 }

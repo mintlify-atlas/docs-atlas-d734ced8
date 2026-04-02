@@ -1,0 +1,113 @@
+---
+title: "stopped_as_error / stopped_as_optional"
+description: "Convert a stopped completion into an error or std::optional to handle cancellation explicitly."
+---
+
+`stdexec::stopped_as_error` and `stdexec::stopped_as_optional` convert a `set_stopped()` completion into a form that downstream algorithms can handle without special stopped-signal awareness.
+
+Header: `<stdexec/execution.hpp>`
+
+## `stdexec::stopped_as_error`
+
+Converts a `set_stopped()` completion into a `set_error(err)` completion.
+
+```cpp
+constexpr auto stopped_as_error(sender auto snd, auto err) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::stopped_as_error(err)`
+
+### Example
+
+```cpp
+auto work = cancellable_operation()
+    | stdexec::stopped_as_error(
+          std::make_exception_ptr(std::runtime_error{"cancelled"}));
+
+try {
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+} catch (std::runtime_error const& e) {
+    std::printf("Caught: %s\n", e.what()); // "Caught: cancelled"
+}
+```
+
+### Completion signatures
+
+```
+// Upstream:  set_value_t(V...), set_error_t(E...), set_stopped_t()
+// Result:    set_value_t(V...), set_error_t(E..., decay_t<Err>)
+// (set_stopped_t() is removed)
+```
+
+---
+
+## `stdexec::stopped_as_optional`
+
+Wraps the success value in `std::optional` and converts `set_stopped()` to `set_value(std::nullopt)`. This lets callers handle cancellation as a regular value.
+
+```cpp
+constexpr auto stopped_as_optional(sender auto snd) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::stopped_as_optional()`
+
+### Example
+
+```cpp
+auto work = cancellable_operation()
+    | stdexec::stopped_as_optional();
+
+// Returns optional<T>: has value on success, nullopt on cancellation
+auto result = stdexec::sync_wait(std::move(work)).value();
+if (result) {
+    auto [opt] = *result;
+    if (opt) {
+        std::printf("Value: %d\n", *opt);
+    } else {
+        std::printf("Cancelled.\n");
+    }
+}
+```
+
+### Completion signatures
+
+```
+// Upstream:  set_value_t(V), set_stopped_t()
+// Result:    set_value_t(optional<decay_t<V>>)
+// (set_stopped_t() is removed; errors pass through)
+```
+
+<Note>
+  `stopped_as_optional` requires the upstream sender to produce exactly one value type. Use `stopped_as_error` for void or multi-value senders.
+</Note>
+
+### In coroutines
+
+`stopped_as_optional` is particularly useful inside `stdexec::task<T>` coroutines:
+
+```cpp
+auto my_task() -> stdexec::task<int> {
+    auto opt = co_await stdexec::stopped_as_optional(some_cancellable_op());
+    if (!opt) {
+        co_return -1; // was cancelled
+    }
+    co_return *opt;
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Full guide to error and stopped handling.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Structured cancellation with stop tokens.
+  </Card>
+  <Card title="upon_stopped" icon="arrow-right" href="/reference/adaptors/then">
+    Handle stopped with a function (see upon_stopped).
+  </Card>
+  <Card title="Coroutines" icon="arrow-rotate-right" href="/guides/coroutines">
+    Use stopped_as_optional in task coroutines.
+  </Card>
+</CardGroup>

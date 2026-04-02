@@ -1,0 +1,143 @@
+---
+title: "let_value / let_error / let_stopped"
+description: "Dynamic async chaining — inspect a completion and return a new sender based on it."
+---
+
+The `let_value`, `let_error`, and `let_stopped` adaptors are the async analogue of monadic bind. They let you inspect a completion value and return a new sender, enabling dynamic pipeline construction.
+
+Header: `<stdexec/execution.hpp>`
+
+## `stdexec::let_value`
+
+Inspects the success value(s) of a sender and returns a new sender.
+
+```cpp
+constexpr auto let_value(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::let_value(fn)`
+
+### Example
+
+```cpp
+auto work = stdexec::just(42)
+    | stdexec::let_value([](int x) {
+        if (x > 10) {
+            return stdexec::starts_on(sched, stdexec::just(x * 2));
+        } else {
+            return stdexec::just(0);
+        }
+    });
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 84
+```
+
+### Difference from `then`
+
+| Feature | `then` | `let_value` |
+|---|---|---|
+| Returns | A plain value | A new **sender** |
+| Use case | Synchronous transformation | Async continuation based on value |
+| Lifetime | Value is temporary | Value is kept alive while inner sender runs |
+
+The value passed to the `let_value` function is kept alive until the returned sender completes. This makes it safe to capture it by reference inside the inner sender:
+
+```cpp
+auto work = stdexec::just(std::vector<int>{1, 2, 3})
+    | stdexec::let_value([](std::vector<int>& vec) {
+        // vec is kept alive by let_value
+        return stdexec::bulk(stdexec::par, vec.size(),
+            [&vec](std::size_t i) { vec[i] *= 2; });
+    });
+```
+
+### Completion signatures
+
+```
+// Upstream produces set_value_t(A...)
+// let_value(fn) produces the completion signatures of fn(A...)
+// Errors and stopped pass through unchanged
+```
+
+---
+
+## `stdexec::let_error`
+
+Inspects an error completion and returns a new sender for async error recovery.
+
+```cpp
+constexpr auto let_error(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::let_error(fn)`
+
+### Example
+
+```cpp
+auto work = risky_operation()
+    | stdexec::let_error([](std::exception_ptr e) {
+        // Asynchronous fallback
+        return fallback_operation();
+    });
+```
+
+---
+
+## `stdexec::let_stopped`
+
+Inspects a stopped completion and returns a new sender.
+
+```cpp
+constexpr auto let_stopped(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::let_stopped(fn)`
+
+### Example
+
+```cpp
+auto work = cancellable_op()
+    | stdexec::let_stopped([] {
+        // Provide a substitute sender when cancelled
+        return stdexec::just(default_value());
+    });
+```
+
+---
+
+## Building a retry algorithm
+
+`let_error` is the building block for retry logic:
+
+```cpp
+// From examples/algorithms/retry.hpp
+template <class Sender>
+auto retry(Sender sndr) {
+    return stdexec::let_error(sndr, [sndr](auto&&) {
+        return retry(sndr); // recurse on error
+    });
+}
+
+int main() {
+    // Retries fail_some until it succeeds
+    auto [value] = stdexec::sync_wait(retry(fail_some{})).value();
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="then" icon="arrow-right" href="/reference/adaptors/then">
+    Synchronous value transformation.
+  </Card>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Full guide to error recovery patterns.
+  </Card>
+  <Card title="when_all" icon="layer-group" href="/reference/adaptors/when-all">
+    Parallel composition of multiple senders.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build dynamic async pipelines.
+  </Card>
+</CardGroup>

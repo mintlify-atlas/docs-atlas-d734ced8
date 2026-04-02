@@ -1,0 +1,92 @@
+---
+title: "start_detached"
+description: "Fire-and-forget: start a sender without waiting for it to complete."
+---
+
+`exec::start_detached` starts a sender and immediately returns, without waiting for the result. The operation runs detached — its lifetime is managed internally until completion.
+
+Header: `<exec/start_detached.hpp>` (also re-exported from `<exec/execute.hpp>`)
+
+<Warning>
+  `exec::start_detached` is in the `exec::` (i.e., `experimental::execution::`) namespace, not `stdexec::`. It is not part of the C++26 standard; it is a generic extension.
+</Warning>
+
+## Synopsis
+
+```cpp
+void exec::start_detached(sender auto snd);
+```
+
+## Description
+
+`start_detached(snd)` heap-allocates the operation state, connects an internal receiver, starts the operation, and returns immediately. The operation state is freed automatically when the sender completes.
+
+```cpp
+#include <exec/start_detached.hpp>
+#include <exec/static_thread_pool.hpp>
+
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+// Fire and forget
+exec::start_detached(
+    stdexec::starts_on(sched, stdexec::just() | stdexec::then([] {
+        std::printf("Running in background!\n");
+    })));
+
+// Returns immediately — the work runs in the background
+```
+
+## When to use
+
+Use `start_detached` when:
+- You do not need the result of the operation
+- You do not need to wait for the operation to complete before proceeding
+- You want simple fire-and-forget behaviour
+
+Prefer `exec::async_scope::spawn` when you need to track or cancel in-flight work.
+
+## Error handling
+
+If the sender completes with an error and there is no error handler, `start_detached` calls `std::terminate`. To handle errors, use `upon_error` before calling `start_detached`:
+
+```cpp
+exec::start_detached(
+    risky_operation()
+    | stdexec::upon_error([](std::exception_ptr e) {
+        // log or ignore the error
+    }));
+```
+
+## `exec::async_scope` as an alternative
+
+`exec::async_scope::spawn` is a safer alternative when you need lifetime management:
+
+```cpp
+exec::async_scope scope;
+
+// spawn tracks the task and allows waiting for completion
+scope.spawn(stdexec::starts_on(sched, my_work()));
+
+// Wait for all spawned work to finish
+stdexec::sync_wait(scope.on_empty());
+```
+
+See [async_scope](/reference/contexts/async-scope) for details.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Structured lifetime management for dynamic tasks.
+  </Card>
+  <Card title="sync_wait" icon="pause" href="/reference/consumers/sync-wait">
+    Block and collect the result of a sender.
+  </Card>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Handle errors before using start_detached.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Structured cancellation for detached work.
+  </Card>
+</CardGroup>

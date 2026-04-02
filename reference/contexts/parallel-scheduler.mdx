@@ -1,0 +1,88 @@
+---
+title: "stdexec::parallel_scheduler"
+description: "The C++26 system-level parallel scheduler, backed by the platform's default thread pool."
+---
+
+`stdexec::parallel_scheduler` is the C++26 standard system scheduler. It is backed by a platform-provided thread pool and obtained without creating an explicit execution context.
+
+Header: `<stdexec/execution.hpp>`
+
+## Obtaining the scheduler
+
+```cpp
+auto sched = stdexec::get_parallel_scheduler();
+```
+
+`get_parallel_scheduler()` returns a `stdexec::parallel_scheduler` instance that refers to the underlying system-provided thread pool. The pool is implementation-defined (typically a work-stealing pool sized to the hardware concurrency).
+
+## Usage
+
+```cpp
+#include <stdexec/execution.hpp>
+
+int main() {
+    auto sched = stdexec::get_parallel_scheduler();
+
+    auto work = stdexec::starts_on(sched,
+        stdexec::just(42) | stdexec::then([](int x) { return x * 2; }));
+
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+    // result == 84
+}
+```
+
+## Replaceability API
+
+The system context backing `parallel_scheduler` can be replaced at runtime. This is useful for testing or for providing custom implementations:
+
+```cpp
+// The replaceability API is in <stdexec/__detail/__system_context_replaceability_api.hpp>
+// It allows replacing the default implementation with a custom one.
+```
+
+## Bulk support
+
+`parallel_scheduler` supports `stdexec::bulk_chunked` and `stdexec::bulk_unchunked`:
+
+```cpp
+auto sched = stdexec::get_parallel_scheduler();
+std::vector<int> data(1000, 0);
+
+auto work = stdexec::starts_on(sched, stdexec::just(std::ref(data)))
+    | stdexec::bulk(stdexec::par, data.size(),
+        [](std::size_t i, std::vector<int>& d) { d[i] = static_cast<int>(i); });
+
+stdexec::sync_wait(std::move(work));
+```
+
+## Forward progress guarantee
+
+`parallel_scheduler` provides `forward_progress_guarantee::parallel`.
+
+## Comparison with `exec::static_thread_pool`
+
+| Feature | `parallel_scheduler` | `exec::static_thread_pool` |
+|---|---|---|
+| Thread count | System-determined | User-specified |
+| Lifetime | Application lifetime | Tied to pool object |
+| Standardization | C++26 | Extension (`exec::`) |
+| NUMA control | No | Yes (with policy) |
+
+Use `parallel_scheduler` when you want a zero-configuration system scheduler. Use `exec::static_thread_pool` when you need control over thread count, NUMA affinity, or explicit lifetime.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="static_thread_pool" icon="server" href="/reference/contexts/static-thread-pool">
+    User-controlled fixed-size thread pool.
+  </Card>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Schedule work onto the parallel scheduler.
+  </Card>
+  <Card title="bulk" icon="layer-group" href="/reference/adaptors/bulk">
+    Data-parallel work on the system scheduler.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand execution contexts and schedulers.
+  </Card>
+</CardGroup>

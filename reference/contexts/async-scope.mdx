@@ -1,0 +1,155 @@
+---
+title: "exec::async_scope"
+description: "A counting scope for spawning dynamic tasks and waiting for all of them to complete."
+---
+
+`exec::async_scope` is a structured concurrency primitive for managing dynamically-spawned tasks. It tracks in-flight work and allows you to wait for all spawned tasks to complete before proceeding.
+
+Header: `<exec/async_scope.hpp>`
+Namespace: `experimental::execution` (aliased as `exec::`)
+
+## Construction
+
+```cpp
+exec::async_scope scope;
+```
+
+`async_scope` is not copyable or movable.
+
+## Spawning work
+
+### `scope.spawn(sender)`
+
+Starts a sender in the background. The scope tracks it until completion:
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+exec::async_scope scope;
+
+// Spawn work — returns immediately
+scope.spawn(stdexec::starts_on(sched, stdexec::just() | stdexec::then([] {
+    std::printf("Background task\n");
+})));
+```
+
+### `scope.spawn_future(sender)`
+
+Starts a sender and returns a future sender. The future can be `co_await`-ed or composed with other algorithms:
+
+```cpp
+exec::async_scope scope;
+
+// Spawn and get a handle to the result
+auto future = scope.spawn_future(
+    stdexec::starts_on(sched, stdexec::just(42)));
+
+// Use the future later
+auto [value] = stdexec::sync_wait(std::move(future)).value();
+// value == 42
+```
+
+### `scope.nest(sender)`
+
+Wraps a sender so that its lifetime is tracked by the scope, without starting it immediately. The nested sender must be connected and started explicitly:
+
+```cpp
+// The scope tracks this sender until it completes
+auto nested = scope.nest(stdexec::starts_on(sched, stdexec::just()));
+stdexec::sync_wait(std::move(nested)); // starts and awaits it
+```
+
+## Waiting for completion
+
+### `scope.on_empty()`
+
+Returns a sender that completes when the scope has no in-flight tasks:
+
+```cpp
+// Wait for all spawned work to finish
+stdexec::sync_wait(scope.on_empty());
+```
+
+`on_empty()` can be used in pipelines:
+
+```cpp
+auto cleanup = stdexec::starts_on(sched, scope.on_empty())
+    | stdexec::then([] { std::printf("All done\n"); });
+
+stdexec::sync_wait(std::move(cleanup));
+```
+
+## Cancellation
+
+`async_scope` maintains an internal `inplace_stop_source`. Call `request_stop()` to cancel all in-flight tasks:
+
+```cpp
+scope.request_stop();
+
+// Wait for all tasks to finish (they may still run briefly to clean up)
+stdexec::sync_wait(scope.on_empty());
+```
+
+The stop token is automatically propagated to all work spawned through the scope.
+
+## Full example
+
+```cpp
+#include <exec/async_scope.hpp>
+#include <exec/static_thread_pool.hpp>
+#include <stdexec/execution.hpp>
+#include <cstdio>
+
+int main() {
+    exec::static_thread_pool pool(4);
+    auto sched = pool.get_scheduler();
+    exec::async_scope scope;
+
+    auto begin = stdexec::schedule(sched);
+
+    // Spawn several background tasks
+    scope.spawn(stdexec::then(begin, [] { std::printf("task 1\n"); }));
+    scope.spawn(stdexec::then(begin, [] { std::printf("task 2\n"); }));
+
+    // Spawn a task and retrieve its future result
+    auto future = scope.spawn_future(
+        stdexec::then(begin, [] { return 42; }));
+
+    // Wait for scope to be empty, then get future result
+    auto work = stdexec::when_all(
+        stdexec::starts_on(sched, scope.on_empty()),
+        std::move(future)
+    ) | stdexec::then([](int n) { std::printf("Future: %d\n", n); });
+
+    stdexec::sync_wait(std::move(work));
+}
+```
+
+## Destructor behaviour
+
+The `async_scope` destructor asserts that no work is in-flight. You must ensure `on_empty()` has completed before the scope is destroyed:
+
+```cpp
+{
+    exec::async_scope scope;
+    scope.spawn(some_work());
+    stdexec::sync_wait(scope.on_empty()); // required before scope destructs
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="start_detached" icon="rocket" href="/reference/consumers/start-detached">
+    Simpler fire-and-forget without lifetime tracking.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Cancel all scope work with request_stop().
+  </Card>
+  <Card title="Coroutines" icon="arrow-rotate-right" href="/guides/coroutines">
+    Spawn coroutines dynamically with async_scope.
+  </Card>
+  <Card title="static_thread_pool" icon="server" href="/reference/contexts/static-thread-pool">
+    The thread pool to schedule spawned work onto.
+  </Card>
+</CardGroup>

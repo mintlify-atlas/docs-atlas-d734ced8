@@ -1,0 +1,144 @@
+---
+title: "Environments"
+description: "Environments are key/value stores that pass contextual information through the async call graph."
+---
+
+An **environment** is an unordered collection of key/value pairs attached to a receiver. Child operations can query the environment to discover contextual information like the current scheduler, stop token, or allocator.
+
+## What environments are for
+
+Environments solve the problem of passing implicit context through an async pipeline without threading it through every function signature. Common use cases:
+
+- Providing a stop token for cooperative cancellation
+- Telling child operations which scheduler to use for transfers
+- Providing an allocator for dynamic memory
+
+## Getting an environment
+
+Every receiver has an environment. Access it with `stdexec::get_env`:
+
+```cpp
+auto env = stdexec::get_env(receiver);
+```
+
+## Querying an environment
+
+Environments are queried using **query objects** (also called CPOs). Each query is a callable that takes the environment and returns a value:
+
+```cpp
+auto env = stdexec::get_env(receiver);
+
+// Query the current scheduler
+auto sched = stdexec::get_scheduler(env);
+
+// Query the stop token
+auto token = stdexec::get_stop_token(env);
+
+// Query the allocator
+auto alloc = stdexec::get_allocator(env);
+```
+
+If a query is not supported by the environment, the call is ill-formed at compile time.
+
+## Standard environment queries
+
+| Query CPO | Return type | Description |
+|---|---|---|
+| `stdexec::get_scheduler` | `scheduler` | The current execution context |
+| `stdexec::get_delegation_scheduler` | `scheduler` | Scheduler for re-scheduling work |
+| `stdexec::get_stop_token` | `StopToken` | Token for cooperative cancellation |
+| `stdexec::get_allocator` | `Allocator` | Dynamic memory allocator |
+| `stdexec::get_forward_progress_guarantee` | `forward_progress_guarantee` | The scheduler's progress guarantee |
+
+## Building environments
+
+### `stdexec::prop`
+
+The simplest way to create an environment entry is `stdexec::prop`:
+
+```cpp
+// Create an env with a fixed stop token
+auto env = stdexec::prop{stdexec::get_stop_token, stdexec::never_stop_token{}};
+
+// Query it
+auto token = stdexec::get_stop_token(env);
+```
+
+### `stdexec::env`
+
+Combine multiple props into a composite environment with `stdexec::env`:
+
+```cpp
+auto env = stdexec::env{
+    stdexec::prop{stdexec::get_stop_token, my_stop_token},
+    stdexec::prop{stdexec::get_scheduler, my_scheduler}
+};
+```
+
+### `stdexec::write_env`
+
+The `stdexec::write_env` sender adaptor injects key/value pairs into the environment that child operations see:
+
+```cpp
+// Any child of this sender will see get_scheduler(env) == sched
+auto work = stdexec::write_env(
+    some_sender,
+    stdexec::prop{stdexec::get_scheduler, sched}
+);
+```
+
+### `stdexec::read_env`
+
+The `stdexec::read_env` factory reads a value from the receiver's environment and delivers it as a sender completion value:
+
+```cpp
+// Reads the current scheduler from the environment and produces it as a value
+auto get_sched = stdexec::read_env(stdexec::get_scheduler);
+
+auto work = get_sched | stdexec::then([](auto sched) {
+    // Use sched here
+});
+```
+
+## Forwarding queries
+
+Environments participate in query **forwarding**. If an environment does not handle a query, it can forward it to a parent environment. This allows layers of the pipeline to selectively override context without hiding everything else.
+
+## Example: custom receiver with environment
+
+```cpp
+struct my_receiver {
+    using receiver_concept = stdexec::receiver_t;
+
+    exec::static_thread_pool::scheduler sched;
+    stdexec::inplace_stop_token         stop_token;
+
+    void set_value(int v) noexcept { /* ... */ }
+    void set_error(std::exception_ptr) noexcept { /* ... */ }
+    void set_stopped() noexcept { /* ... */ }
+
+    auto get_env() const noexcept {
+        return stdexec::env{
+            stdexec::prop{stdexec::get_scheduler,  sched},
+            stdexec::prop{stdexec::get_stop_token, stop_token}
+        };
+    }
+};
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Use stop tokens for structured cancellation.
+  </Card>
+  <Card title="read_env" icon="magnifying-glass" href="/reference/factories/read-env">
+    Read environment values as sender completions.
+  </Card>
+  <Card title="Custom algorithms" icon="wrench" href="/guides/custom-algorithms">
+    Propagate environments in custom sender algorithms.
+  </Card>
+  <Card title="Senders and Receivers" icon="arrow-right-arrow-left" href="/concepts/senders-receivers">
+    The full sender/receiver model.
+  </Card>
+</CardGroup>

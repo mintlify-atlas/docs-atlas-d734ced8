@@ -1,0 +1,184 @@
+---
+title: "Composing Async Pipelines"
+description: "Build complex async workflows by chaining sender factories, adaptors, and consumers."
+---
+
+One of the key strengths of `stdexec` is that async operations are values — lazy descriptions you can store, combine, and pass around before any work starts.
+
+## The three categories of algorithms
+
+Every `stdexec` algorithm falls into one of three categories:
+
+| Category | Description | Examples |
+|---|---|---|
+| **Sender factory** | Creates a sender from scratch | `just`, `schedule`, `read_env` |
+| **Sender adaptor** | Transforms one or more senders into a new sender | `then`, `let_value`, `when_all`, `starts_on` |
+| **Sender consumer** | Connects a sender to a receiver and starts work | `sync_wait`, `start_detached` |
+
+A complete async pipeline is a sender factory, followed by zero or more adaptors, terminated by a consumer.
+
+## The pipe operator
+
+Sender adaptors support the `|` operator for left-to-right chaining:
+
+```cpp
+auto pipeline = stdexec::just(42)
+    | stdexec::then([](int x) { return x * 2; })
+    | stdexec::then([](int x) { return x + 1; });
+
+auto [result] = stdexec::sync_wait(std::move(pipeline)).value();
+// result == 85
+```
+
+This is purely syntactic sugar. The following is identical:
+
+```cpp
+auto pipeline = stdexec::then(
+    stdexec::then(stdexec::just(42), [](int x) { return x * 2; }),
+    [](int x) { return x + 1; }
+);
+```
+
+## Sequential chaining with `then`
+
+Use `stdexec::then` to transform the value produced by a sender:
+
+```cpp
+auto pipeline = stdexec::just(10)
+    | stdexec::then([](int x) { return x + 5; })       // 15
+    | stdexec::then([](int x) { return x * x; })       // 225
+    | stdexec::then([](int x) { return std::to_string(x); }); // "225"
+
+auto [s] = stdexec::sync_wait(std::move(pipeline)).value();
+// s == "225"
+```
+
+## Parallel composition with `when_all`
+
+`stdexec::when_all` runs multiple senders concurrently and collects all their results:
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+auto fetch_a = stdexec::starts_on(sched, stdexec::just(1));
+auto fetch_b = stdexec::starts_on(sched, stdexec::just(2));
+auto fetch_c = stdexec::starts_on(sched, stdexec::just(3));
+
+auto work = stdexec::when_all(fetch_a, fetch_b, fetch_c)
+    | stdexec::then([](int a, int b, int c) { return a + b + c; });
+
+auto [sum] = stdexec::sync_wait(std::move(work)).value();
+// sum == 6
+```
+
+If any sender completes with an error or stop signal, `when_all` requests cancellation of the others and propagates the first non-value completion.
+
+## Dynamic chaining with `let_value`
+
+`stdexec::let_value` lets you inspect the result of a sender and return a new sender based on it — enabling dynamic pipelines:
+
+```cpp
+auto pipeline = stdexec::just(42)
+    | stdexec::let_value([](int x) {
+        if (x > 10) {
+            return stdexec::just(x * 2); // different sender based on value
+        } else {
+            return stdexec::just(0);
+        }
+    });
+
+auto [result] = stdexec::sync_wait(std::move(pipeline)).value();
+// result == 84
+```
+
+`let_value` is the async analogue of `std::optional::and_then` or monadic bind.
+
+## Scheduling work on a specific context
+
+Use `stdexec::starts_on` to ensure work begins on a specific scheduler:
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+// All of this work runs on the thread pool
+auto work = stdexec::starts_on(sched,
+    stdexec::just(42)
+    | stdexec::then([](int x) { return x + 1; }));
+```
+
+Use `stdexec::continues_on` to transfer the continuation to a different scheduler mid-pipeline:
+
+```cpp
+exec::static_thread_pool io_pool(2);
+exec::static_thread_pool compute_pool(8);
+
+auto work = stdexec::starts_on(io_pool.get_scheduler(), do_io())
+    | stdexec::continues_on(compute_pool.get_scheduler())
+    | stdexec::then(do_compute);
+```
+
+## Bulk parallel work
+
+`stdexec::bulk` runs a function N times in parallel, passing each invocation its index:
+
+```cpp
+std::vector<int> data(1000);
+
+auto work = stdexec::just(std::ref(data))
+    | stdexec::bulk(stdexec::par, data.size(),
+        [](std::size_t i, auto& d) {
+            d[i] = static_cast<int>(i * i);
+        });
+
+stdexec::sync_wait(std::move(work));
+```
+
+## Reusing pipeline descriptions
+
+Because senders are values, you can store and reuse them:
+
+```cpp
+// Build a reusable pipeline template
+auto process = [](int x) {
+    return stdexec::just(x)
+        | stdexec::then([](int v) { return v * 2; })
+        | stdexec::then([](int v) { return v + 1; });
+};
+
+// Run it multiple times
+auto [a] = stdexec::sync_wait(process(10)).value(); // 21
+auto [b] = stdexec::sync_wait(process(20)).value(); // 41
+```
+
+## Error handling in pipelines
+
+Use `stdexec::upon_error` to recover from errors:
+
+```cpp
+auto pipeline = may_fail()
+    | stdexec::upon_error([](std::exception_ptr e) {
+        // Handle the error, return a fallback value
+        return 0;
+    });
+```
+
+See [Error Handling](/guides/error-handling) for a full guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Handle errors and stopped signals in pipelines.
+  </Card>
+  <Card title="Coroutines" icon="arrow-rotate-right" href="/guides/coroutines">
+    Use co_await with senders in task coroutines.
+  </Card>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Add structured cancellation to your pipelines.
+  </Card>
+  <Card title="when_all reference" icon="code" href="/reference/adaptors/when-all">
+    Full API for parallel composition.
+  </Card>
+</CardGroup>

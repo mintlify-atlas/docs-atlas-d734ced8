@@ -1,0 +1,96 @@
+---
+title: "continues_on"
+description: "Transfer the continuation of a sender pipeline to a different scheduler."
+---
+
+`stdexec::continues_on` transfers the point at which the downstream pipeline continues to a different scheduler. The upstream sender runs wherever it is started; the continuation (everything after `continues_on`) runs on the target scheduler.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto continues_on(sender auto snd, scheduler auto sched) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::continues_on(sched)`
+
+## Description
+
+`continues_on(snd, sched)` inserts a scheduler transfer after `snd` completes. The upstream sender runs on its original context; the downstream pipeline continues on `sched`.
+
+```cpp
+exec::static_thread_pool io_pool(2);
+exec::static_thread_pool compute_pool(8);
+
+auto work =
+    // Start I/O work on io_pool
+    stdexec::starts_on(io_pool.get_scheduler(), do_io_work())
+    // Transfer continuation to compute_pool
+    | stdexec::continues_on(compute_pool.get_scheduler())
+    // This runs on compute_pool
+    | stdexec::then(do_heavy_computation);
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+```
+
+## Execution flow
+
+```
+starts_on(io_sched, snd)
+    │
+    ├─ [on io_sched]
+    │   snd completes with value
+    │
+    ▼
+continues_on(compute_sched)
+    │
+    ├─ schedules value delivery onto compute_sched
+    │
+    ▼
+then(fn)          ← runs on compute_sched
+```
+
+## Difference from `starts_on` and `on`
+
+| Algorithm | Where upstream runs | Where downstream continues |
+|---|---|---|
+| `starts_on(sched, snd)` | `sched` | Same as `sched` |
+| `continues_on(snd, sched)` | Original context | `sched` |
+| `on(sched, snd)` | `sched` | Returns to original scheduler |
+
+## Completion signatures
+
+`continues_on` preserves the completion signatures of the upstream sender, plus any errors from the scheduler transition.
+
+## Example: compute pipeline
+
+```cpp
+exec::static_thread_pool pool_a(2);
+exec::static_thread_pool pool_b(4);
+
+auto pipeline = stdexec::starts_on(pool_a.get_scheduler(), stdexec::just(10))
+    | stdexec::then([](int x) { return x + 5; })          // runs on pool_a
+    | stdexec::continues_on(pool_b.get_scheduler())
+    | stdexec::then([](int x) { return x * x; });          // runs on pool_b
+
+auto [result] = stdexec::sync_wait(std::move(pipeline)).value();
+// result == 225
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    Schedule a sender to start on a specific context.
+  </Card>
+  <Card title="on" icon="arrow-rotate-right" href="/reference/adaptors/on">
+    Execute on a scheduler and return to the original.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand execution contexts.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build multi-scheduler pipelines.
+  </Card>
+</CardGroup>

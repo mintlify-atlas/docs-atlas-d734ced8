@@ -1,0 +1,164 @@
+---
+title: "Error Handling"
+description: "Handle errors and stopped signals in async pipelines using upon_error, let_error, and stopped_as_error."
+---
+
+Every sender in `stdexec` can complete in three ways:
+
+| Completion | Description |
+|---|---|
+| `set_value(args...)` | Success — delivers one or more values |
+| `set_error(err)` | Failure — delivers an error (typically `std::exception_ptr`) |
+| `set_stopped()` | Cancellation — the operation was stopped |
+
+Errors propagate through the pipeline automatically. An unhandled error bypasses all `then` adaptors and reaches the consumer.
+
+## Transforming errors with `upon_error`
+
+`stdexec::upon_error` applies a function to an error and can convert it to a value, replacing the error completion:
+
+```cpp
+auto pipeline = may_fail_sender()
+    | stdexec::upon_error([](std::exception_ptr e) -> int {
+        // Inspect the error and return a fallback value
+        return -1;
+    });
+
+auto [result] = stdexec::sync_wait(std::move(pipeline)).value();
+// result is the real value, or -1 on failure
+```
+
+The function receives the error type that the upstream sender can produce. If the upstream produces `std::exception_ptr`:
+
+```cpp
+| stdexec::upon_error([](std::exception_ptr e) {
+    try { std::rethrow_exception(e); }
+    catch (std::runtime_error const& ex) {
+        std::fprintf(stderr, "Error: %s\n", ex.what());
+    }
+    return 0;
+})
+```
+
+## Dynamic error handling with `let_error`
+
+`stdexec::let_error` is like `upon_error` but returns a new sender instead of a plain value, allowing async error recovery:
+
+```cpp
+auto with_retry = risky_operation()
+    | stdexec::let_error([](std::exception_ptr e) {
+        // Return a different sender on error
+        return fallback_operation();
+    });
+```
+
+## Transforming stopped to error
+
+`stdexec::stopped_as_error` converts a `set_stopped()` completion into an error:
+
+```cpp
+auto pipeline = cancellable_operation()
+    | stdexec::stopped_as_error(std::runtime_error{"operation was cancelled"});
+```
+
+The argument is the error value to use when the upstream stops.
+
+## Transforming stopped to optional
+
+`stdexec::stopped_as_optional` converts a `set_stopped()` completion into `std::nullopt`, wrapping the success value in `std::optional`:
+
+```cpp
+auto pipeline = cancellable_sender()
+    | stdexec::stopped_as_optional();
+
+// Returns std::optional<T>: has a value on success, std::nullopt on cancellation
+auto result = stdexec::sync_wait(std::move(pipeline)).value();
+```
+
+## Handling stopped signals with `upon_stopped`
+
+`stdexec::upon_stopped` runs a function when the upstream completes with `set_stopped()`:
+
+```cpp
+auto pipeline = cancellable_sender()
+    | stdexec::upon_stopped([] {
+        std::printf("The operation was cancelled.\n");
+        return 0; // provide a fallback value
+    });
+```
+
+## Error propagation rules
+
+Errors propagate through the pipeline according to these rules:
+
+1. `stdexec::then` — passes errors through unchanged
+2. `stdexec::when_all` — if any sender errors, requests cancellation of others, forwards the first error
+3. `stdexec::let_value` — passes errors through, the returned sender's errors are also forwarded
+4. `stdexec::upon_error` — intercepts errors matching the function's argument type
+
+```cpp
+// Errors bypass then
+auto work = stdexec::just_error(std::make_exception_ptr(std::runtime_error{"oops"}))
+    | stdexec::then([](int x) { return x; })  // skipped on error
+    | stdexec::upon_error([](std::exception_ptr) { return -1; }); // catches the error
+```
+
+## Sending specific error types
+
+Use `stdexec::just_error` to create a sender that immediately completes with an error:
+
+```cpp
+auto always_fails = stdexec::just_error(
+    std::make_exception_ptr(std::runtime_error{"always fails"}));
+```
+
+## Catching errors at the consumer
+
+`stdexec::sync_wait` returns `std::optional<std::tuple<Values...>>`. It re-throws any error that reaches it:
+
+```cpp
+try {
+    auto result = stdexec::sync_wait(pipeline_that_may_fail());
+    if (result) {
+        auto [value] = *result;
+        // use value
+    }
+    // result is nullopt if stopped
+} catch (std::exception const& e) {
+    std::fprintf(stderr, "Caught: %s\n", e.what());
+}
+```
+
+## Example: retry pattern
+
+```cpp
+// From examples/algorithms/retry.hpp — retry a sender on error
+template <class Sender>
+auto retry(Sender sndr) {
+    return stdexec::let_error(sndr, [sndr](std::exception_ptr) {
+        return retry(sndr); // tail-recursive retry
+    });
+}
+
+int main() {
+    auto x = retry(my_fallible_sender());
+    auto [value] = stdexec::sync_wait(std::move(x)).value();
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Cancellation" icon="stop" href="/guides/cancellation">
+    Handle stopped signals with stop tokens.
+  </Card>
+  <Card title="upon_error reference" icon="code" href="/reference/adaptors/then">
+    Full API for upon_error and upon_stopped.
+  </Card>
+  <Card title="let_value reference" icon="code" href="/reference/adaptors/let-value">
+    Dynamic chaining with let_error and let_stopped.
+  </Card>
+  <Card title="stopped_as_error" icon="code" href="/reference/adaptors/stopped-as-error">
+    Convert stopped completions to errors.
+  </Card>
+</CardGroup>

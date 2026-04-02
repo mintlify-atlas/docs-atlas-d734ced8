@@ -1,0 +1,123 @@
+---
+title: "sync_wait"
+description: "Block the calling thread until a sender completes and return its result."
+---
+
+`stdexec::sync_wait` is the primary sender consumer. It connects a sender to an internal receiver, starts the operation, blocks the calling thread until completion, and returns the result.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+template <sender S>
+auto sync_wait(S&& snd)
+    -> std::optional<std::tuple<value_types_of_t<S>...>>;
+```
+
+## Description
+
+`sync_wait(snd)` blocks the calling thread and returns:
+
+- `std::optional` containing a `std::tuple` of the sender's values on `set_value`
+- `std::nullopt` if the sender completes with `set_stopped`
+- Throws the error (re-throws as an exception) if the sender completes with `set_error`
+
+```cpp
+// Success: returns the value
+auto [result] = stdexec::sync_wait(stdexec::just(42)).value();
+// result == 42
+
+// Stopped: returns nullopt
+auto opt = stdexec::sync_wait(stdexec::just_stopped());
+// opt == std::nullopt
+
+// Error: throws
+try {
+    stdexec::sync_wait(stdexec::just_error(
+        std::make_exception_ptr(std::runtime_error{"fail"})));
+} catch (std::runtime_error const& e) {
+    // caught here
+}
+```
+
+## Structured bindings
+
+For senders that produce one or more values, use structured bindings:
+
+```cpp
+// Single value
+auto [x] = stdexec::sync_wait(stdexec::just(42)).value();
+
+// Multiple values
+auto [a, b, c] = stdexec::sync_wait(stdexec::just(1, 2.0, "hi")).value();
+
+// No values (void sender)
+stdexec::sync_wait(stdexec::just());
+```
+
+## The run_loop scheduler
+
+`sync_wait` provides a `run_loop`-based scheduler in its receiver's environment. Child operations that query `get_scheduler` or `get_delegation_scheduler` from the environment receive a `run_loop::scheduler`.
+
+This means `sync_wait` itself is an execution context — work delegated back to the run_loop scheduler executes on the calling thread:
+
+```cpp
+// get_scheduler() reads the scheduler from the sync_wait environment
+auto [sched] = stdexec::sync_wait(stdexec::get_scheduler()).value();
+// sched is a run_loop::scheduler that runs on the calling thread
+```
+
+## `sync_wait_with_variant`
+
+`stdexec::sync_wait_with_variant` is a variant that wraps the results in `std::variant` when the sender has multiple possible value types:
+
+```cpp
+auto result = stdexec::sync_wait_with_variant(multi_value_sender());
+// result is optional<variant<tuple<A...>, tuple<B...>, ...>>
+```
+
+## Lifetime
+
+`sync_wait` stores the operation state on the stack and keeps it alive until the sender completes. You do not need to manage operation state lifetime manually.
+
+## Thread safety
+
+`sync_wait` is safe to call from any thread. The operation state is allocated on the calling thread's stack; completion signals are delivered via the internal `run_loop`.
+
+## Example: full pipeline
+
+```cpp
+#include <stdexec/execution.hpp>
+#include <exec/static_thread_pool.hpp>
+
+int main() {
+    exec::static_thread_pool pool(4);
+    auto sched = pool.get_scheduler();
+
+    auto work = stdexec::when_all(
+        stdexec::starts_on(sched, stdexec::just(10) | stdexec::then([](int x){ return x*x; })),
+        stdexec::starts_on(sched, stdexec::just(20) | stdexec::then([](int x){ return x*x; }))
+    ) | stdexec::then([](int a, int b){ return a + b; });
+
+    auto [result] = stdexec::sync_wait(std::move(work)).value();
+    // result == 500  (100 + 400)
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="start_detached" icon="rocket" href="/reference/consumers/start-detached">
+    Fire-and-forget execution without blocking.
+  </Card>
+  <Card title="async_scope" icon="layer-group" href="/reference/contexts/async-scope">
+    Spawn work and await completion of the scope.
+  </Card>
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    See sync_wait in a complete example.
+  </Card>
+  <Card title="Operation States" icon="play" href="/concepts/operation-states">
+    How sync_wait manages operation state lifetime.
+  </Card>
+</CardGroup>

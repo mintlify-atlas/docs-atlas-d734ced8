@@ -1,0 +1,115 @@
+---
+title: "schedule"
+description: "Obtain a sender from a scheduler that starts work on that scheduler's execution context."
+---
+
+`stdexec::schedule` is the primary way to obtain work from a scheduler. It returns a sender that, when started, immediately completes with `set_value()` from the scheduler's execution context.
+
+Header: `<stdexec/execution.hpp>`
+
+## Synopsis
+
+```cpp
+constexpr auto schedule(scheduler auto sched) -> sender auto;
+```
+
+## Description
+
+`schedule(sched)` returns a sender. When that sender is connected to a receiver and started, the receiver's `set_value()` is called from the scheduler's execution context.
+
+This is the entry point for putting work onto a scheduler:
+
+```cpp
+exec::static_thread_pool pool(4);
+auto sched = pool.get_scheduler();
+
+// schedule() returns a sender — no work starts yet
+auto begin = stdexec::schedule(sched);
+
+// Chain work
+auto work = stdexec::then(begin, [] {
+    std::printf("Running on the thread pool!\n");
+});
+
+// Start work and block until complete
+stdexec::sync_wait(std::move(work));
+```
+
+## Completion signatures
+
+```
+set_value_t()
+set_error_t(exception_ptr)   // if the scheduler can fail to schedule
+set_stopped_t()              // if the scheduler supports cancellation
+```
+
+The exact signatures depend on the scheduler. `exec::static_thread_pool::scheduler` completes with `set_value_t()`.
+
+## Pipe syntax
+
+`schedule` is the starting point of a pipeline. Use it with `|` to chain adaptors:
+
+```cpp
+auto work = stdexec::schedule(sched)
+    | stdexec::then([] { return 42; })
+    | stdexec::then([](int x) { return x * 2; });
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 84
+```
+
+## Preferred: `starts_on`
+
+For most use cases, `stdexec::starts_on(sched, sender)` is more ergonomic than calling `schedule` explicitly:
+
+```cpp
+// Equivalent — starts_on is preferred
+auto w1 = stdexec::starts_on(sched, stdexec::just(42));
+
+// Manual equivalent
+auto w2 = stdexec::schedule(sched)
+    | stdexec::then([] { return 42; });
+```
+
+See [starts_on](/reference/adaptors/starts-on) for details.
+
+## Scheduler-provided schedule sender
+
+When a scheduler implements `schedule()` as a member function, `stdexec::schedule` invokes it directly:
+
+```cpp
+// Scheduler with custom schedule() member
+struct my_scheduler {
+    using scheduler_concept = stdexec::scheduler_t;
+
+    auto schedule() const -> my_schedule_sender { return {}; }
+    bool operator==(my_scheduler const&) const noexcept { return true; }
+};
+```
+
+## `get_parallel_scheduler()`
+
+The system-level scheduler can be obtained without creating an execution context:
+
+```cpp
+auto sched = stdexec::get_parallel_scheduler();
+auto work  = stdexec::schedule(sched)
+           | stdexec::then([] { return 1; });
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="starts_on" icon="play" href="/reference/adaptors/starts-on">
+    The preferred way to schedule a sender on a context.
+  </Card>
+  <Card title="Schedulers" icon="server" href="/concepts/schedulers">
+    Understand schedulers and execution contexts.
+  </Card>
+  <Card title="static_thread_pool" icon="layer-group" href="/reference/contexts/static-thread-pool">
+    The static thread pool execution context.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build complete async pipelines.
+  </Card>
+</CardGroup>

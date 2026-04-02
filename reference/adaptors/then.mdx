@@ -1,0 +1,153 @@
+---
+title: "then / upon_error / upon_stopped"
+description: "Transform sender completions with a function: then for values, upon_error for errors, upon_stopped for stopped."
+---
+
+The `then`, `upon_error`, and `upon_stopped` adaptors apply a function to a specific kind of completion signal and replace it with the function's return value.
+
+Header: `<stdexec/execution.hpp>`
+
+## `stdexec::then`
+
+Applies a function to the success value(s) of a sender.
+
+```cpp
+constexpr auto then(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::then(fn)`
+
+### Example
+
+```cpp
+auto work = stdexec::just(42)
+    | stdexec::then([](int x) { return x * 2; })   // 84
+    | stdexec::then([](int x) { return x + 1; });  // 85
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 85
+```
+
+### Behaviour
+
+- `fn` is called with the value(s) from the upstream sender
+- The return value of `fn` becomes the new completion value
+- If `fn` returns `void`, the downstream completion is `set_value_t()`
+- Errors and stopped signals pass through unchanged
+
+### Multi-value senders
+
+If the upstream sender produces multiple values, `fn` receives all of them:
+
+```cpp
+auto work = stdexec::just(1, 2, 3)
+    | stdexec::then([](int a, int b, int c) { return a + b + c; });
+
+auto [sum] = stdexec::sync_wait(std::move(work)).value();
+// sum == 6
+```
+
+### Completion signatures
+
+```
+// Upstream produces set_value_t(A...)
+// then(fn) produces:
+set_value_t(invoke_result_t<F, A...>)  // if fn returns non-void
+set_value_t()                          // if fn returns void
+
+// Errors and stopped pass through unchanged
+set_error_t(E...)
+set_stopped_t()
+```
+
+---
+
+## `stdexec::upon_error`
+
+Applies a function to the error completion of a sender, converting it to a value.
+
+```cpp
+constexpr auto upon_error(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::upon_error(fn)`
+
+### Example
+
+```cpp
+auto work = stdexec::just_error(
+    std::make_exception_ptr(std::runtime_error{"oops"}))
+    | stdexec::upon_error([](std::exception_ptr e) -> int {
+        return -1; // fallback value
+    });
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == -1
+```
+
+### Behaviour
+
+- `fn` is called with the error value
+- The return value of `fn` becomes a new `set_value` completion
+- Values and stopped signals pass through unchanged
+
+---
+
+## `stdexec::upon_stopped`
+
+Applies a function when the upstream sender completes with `set_stopped()`, converting the stopped signal to a value.
+
+```cpp
+constexpr auto upon_stopped(sender auto snd, auto fn) -> sender auto;
+```
+
+Supports pipe syntax: `snd | stdexec::upon_stopped(fn)`
+
+### Example
+
+```cpp
+auto work = stdexec::just_stopped()
+    | stdexec::upon_stopped([] -> int {
+        std::printf("Operation was cancelled, using fallback\n");
+        return 0;
+    });
+
+auto [result] = stdexec::sync_wait(std::move(work)).value();
+// result == 0
+```
+
+### Behaviour
+
+- `fn` is called with no arguments
+- The return value of `fn` becomes a new `set_value` completion
+- Values and errors pass through unchanged
+
+---
+
+## Combining all three
+
+You can chain all three to handle every completion path:
+
+```cpp
+auto robust_pipeline = may_fail_may_stop()
+    | stdexec::then([](int x) { return x * 2; })
+    | stdexec::upon_error([](std::exception_ptr) { return -1; })
+    | stdexec::upon_stopped([] { return 0; });
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="let_value" icon="arrow-right" href="/reference/adaptors/let-value">
+    Dynamic chaining — return a new sender from the function.
+  </Card>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Full guide to error and stopped handling.
+  </Card>
+  <Card title="when_all" icon="layer-group" href="/reference/adaptors/when-all">
+    Combine multiple senders in parallel.
+  </Card>
+  <Card title="Composition" icon="puzzle-piece" href="/guides/composition">
+    Build complete async pipelines.
+  </Card>
+</CardGroup>

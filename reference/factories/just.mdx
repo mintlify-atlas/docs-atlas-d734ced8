@@ -1,0 +1,132 @@
+---
+title: "just / just_error / just_stopped"
+description: "Sender factories that immediately complete with a value, error, or stopped signal."
+---
+
+`stdexec::just`, `stdexec::just_error`, and `stdexec::just_stopped` are the simplest sender factories. They create senders that complete immediately (synchronously, inline) with a fixed result.
+
+Header: `<stdexec/execution.hpp>`
+
+## `stdexec::just`
+
+Creates a sender that completes immediately with `set_value(args...)`.
+
+```cpp
+constexpr auto just(auto&&... values) -> sender auto;
+```
+
+### Example
+
+```cpp
+// Sender that completes with int value 42
+auto s = stdexec::just(42);
+auto [v] = stdexec::sync_wait(s).value();
+// v == 42
+
+// Sender that completes with multiple values
+auto s2 = stdexec::just(1, 2.0, std::string{"hello"});
+auto [a, b, c] = stdexec::sync_wait(s2).value();
+
+// Sender that completes with no values (void)
+auto s3 = stdexec::just();
+stdexec::sync_wait(s3);
+```
+
+### Completion signatures
+
+```
+set_value_t(decay_t<T>...)
+```
+
+where `T...` are the types of the arguments passed to `just`.
+
+### Notes
+
+- Arguments are decay-copied into the sender. The sender stores them until completion.
+- `just()` (with no arguments) completes with `set_value_t()`.
+- Completion is inline — `set_value` is called before `start()` returns.
+
+## `stdexec::just_error`
+
+Creates a sender that completes immediately with `set_error(err)`.
+
+```cpp
+constexpr auto just_error(auto&& err) -> sender auto;
+```
+
+### Example
+
+```cpp
+auto s = stdexec::just_error(
+    std::make_exception_ptr(std::runtime_error{"oops"}));
+
+// Catches the error
+try {
+    stdexec::sync_wait(s);
+} catch (std::runtime_error const& e) {
+    std::printf("Error: %s\n", e.what()); // "Error: oops"
+}
+```
+
+### Completion signatures
+
+```
+set_error_t(decay_t<E>)
+```
+
+## `stdexec::just_stopped`
+
+Creates a sender that completes immediately with `set_stopped()`.
+
+```cpp
+constexpr auto just_stopped() -> sender auto;
+```
+
+### Example
+
+```cpp
+auto s = stdexec::just_stopped();
+
+// sync_wait returns std::nullopt when the sender stops
+auto result = stdexec::sync_wait(s);
+// result == std::nullopt
+```
+
+### Completion signatures
+
+```
+set_stopped_t()
+```
+
+## exec extensions: `exec::just_from`, `exec::just_error_from`, `exec::just_stopped_from`
+
+Header: `<exec/just_from.hpp>`
+
+These variants accept callables that are invoked at start time rather than storing values eagerly:
+
+```cpp
+// Invokes the callable when the operation starts
+auto s = exec::just_from([] { return compute_value(); });
+
+// just_error_from and just_stopped_from work similarly
+auto s_err = exec::just_error_from([] {
+    return std::make_exception_ptr(std::runtime_error{"lazy error"});
+});
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="then" icon="arrow-right" href="/reference/adaptors/then">
+    Transform values produced by just.
+  </Card>
+  <Card title="schedule" icon="server" href="/reference/factories/schedule">
+    Create senders that start on a scheduler.
+  </Card>
+  <Card title="sync_wait" icon="pause" href="/reference/consumers/sync-wait">
+    Block and collect results from a sender.
+  </Card>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Use just_error in error-handling pipelines.
+  </Card>
+</CardGroup>
